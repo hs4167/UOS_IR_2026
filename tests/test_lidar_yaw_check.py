@@ -39,3 +39,12 @@ def test_back_and_right_walls():
         r, a0, inc = _scan_of_wall(0.3, 0.0, side_deg=SIDES[side])
         w, _, _ = wall_angle(r, a0, inc, SIDES[side])
         assert abs(w) < 0.5, side
+
+
+def test_nearest_ignores_closer_object_off_wall():
+    """범위 끝에 벽보다 가까운 물체(모서리·다리)가 있어도 가장 가까운 점은 벽 위에서 찾는다."""
+    r, a0, inc = _scan_of_wall(0.4, 0.0)
+    ang = a0 + inc * np.arange(len(r))
+    r[np.abs(ang - math.radians(-34)) < math.radians(1.5)] = 0.2
+    w, near, _ = wall_angle(r, a0, inc)
+    assert abs(w) < 0.5 and abs(near) < 2.0

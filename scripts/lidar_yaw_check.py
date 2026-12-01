@@ -40,7 +40,7 @@ def wall_angle(ranges, angle_min, angle_inc, side_deg=0.0, fov_deg=35.0, iters=5
         if new.sum() < 5 or (new == keep).all():
             break
         keep = new
-    near = a[ok][np.argmin(r[ok])]
+    near = a[ok][keep][np.argmin(r[ok][keep])]   # 벽으로 판단된 점 중에서만 (다른 물체·모서리 제외)
     return -math.degrees(math.atan(k)), math.degrees(near), int(keep.sum())
 
 
