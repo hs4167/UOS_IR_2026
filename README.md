@@ -192,6 +192,15 @@ conda activate test1001
 ./scripts/drive_play.sh box_lanes
 ```
 
+### LiDAR 장착 각도 확인
+
+로봇 정면을 평평한 벽에 수직으로 두고(앞면 양 끝에서 벽까지 거리를 같게, 30~50 cm), robot.sh를 켠 상태에서:
+
+```bash
+conda activate test1001
+./scripts/lidar_yaw_check.sh
+```
+
 ### 실시간 모니터링 (젯슨 → 노트북 브라우저)
 
 **젯슨 터미널 1 (bringup):**
