@@ -388,6 +388,7 @@ python -m http.server 8001 --directory results/<정찰 run>/inspect             
 
 ```bash
 python scripts/evaluate.py --results results/<정찰 run> --truth data/<정찰 run>/truth.json
+python scripts/evaluate.py --results results/<정찰 run> --truth data/<정찰 run>/truth.json --truth-origin start   # 정답을 이번 출발 자리 기준으로 잰 경우
 ```
 
 **재방문 계획 → (청소 후 재방문 녹화) → 판정:**

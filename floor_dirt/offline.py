@@ -4,6 +4,7 @@ scripts/run_reference.py, run_patrol.py, evaluate.py가 이 함수들을 부른�
 처리 자체는 pipeline.ReferenceBuilder / Patroller가 한다 (ROS 노드와 같은 코드).
 """
 
+import csv
 import datetime
 import json
 import math
@@ -15,13 +16,13 @@ import numpy as np
 import yaml
 
 from floor_dirt.calibration import load_floor_calibration, load_intrinsics
-from floor_dirt.config import deep_merge
+from floor_dirt.config import REPO_ROOT, deep_merge
 from floor_dirt.dataset import FrameDataset
 from floor_dirt.debug_stream import DebugOutput
 from floor_dirt.dirt_map import load_regions
 from floor_dirt.floor_grid import FloorGrid, lidar_free_mask
 from floor_dirt.pipeline import PATROL_STAGES, REFERENCE_STAGES, Patroller, ReferenceBuilder
-from floor_dirt.projection import GridMeta, undistort_maps
+from floor_dirt.projection import GridMeta, robot_to_map, undistort_maps
 from floor_dirt.tegralog import TegrastatsLogger
 from floor_dirt.timing import StageTimer
 from floor_dirt.viz import lidar_background
@@ -194,13 +195,68 @@ def evaluate(regions, truth_items, match_radius=0.05):
     }
 
 
-def evaluate_results(results_dir, truth_path, match_radius=None):
+def start_pose_of_run(run_dir, n_frames=5):
+    # type: (str, int) -> tuple
+    """녹화 시작 때 로봇의 지도 위 자세 = poses.csv 앞 n_frames장의 중앙값 (출발 위치에 서 있을 때 녹화를 시작한 경우)."""
+    rows = []
+    with open(os.path.join(run_dir, "poses.csv"), "r", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            rows.append((float(row["x"]), float(row["y"]), float(row["yaw"])))
+            if len(rows) >= n_frames:
+                break
+    if not rows:
+        raise ValueError("poses.csv가 비어 있습니다: {}".format(run_dir))
+    a = np.array(rows)
+    yaw = math.atan2(float(np.median(np.sin(a[:, 2]))), float(np.median(np.cos(a[:, 2]))))
+    return float(np.median(a[:, 0])), float(np.median(a[:, 1])), yaw
+
+
+def truth_to_map(items, start_pose):
+    # type: (List[dict], tuple) -> List[dict]
+    """출발점 기준(출발 때 로봇 정면 +x, 왼쪽 +y)으로 잰 정답 → 지도 좌표. 원래 값은 x_start, y_start로 남긴다."""
+    out = []
+    for it in items:
+        mx, my = robot_to_map(start_pose, np.array([[float(it["x"]), float(it["y"])]]))[0]
+        out.append(dict(it, x=round(float(mx), 4), y=round(float(my), 4), x_start=it["x"], y_start=it["y"]))
+    return out
+
+
+def _run_dir_of(results_dir):
+    """결과 폴더의 run_info.yaml에 적힌 녹화 폴더 (상대 경로면 저장소 기준으로도 찾아봄)."""
+    path = os.path.join(results_dir, "run_info.yaml")
+    run = None
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as f:
+            run = (yaml.safe_load(f) or {}).get("run")
+    if not run:
+        raise ValueError("{}/run_info.yaml에 녹화 폴더(run)가 없습니다. --run으로 지정하세요".format(results_dir))
+    for cand in (run, os.path.join(REPO_ROOT, run)):
+        if os.path.isfile(os.path.join(cand, "poses.csv")):
+            return cand
+    raise ValueError("녹화 폴더를 찾을 수 없습니다: {} (--run으로 지정)".format(run))
+
+
+def evaluate_results(results_dir, truth_path, match_radius=None, truth_origin=None, run_dir=None, start_frames=5):
+    """truth_origin: 'map' = 정답이 지도 좌표, 'start' = 정답을 그 녹화의 출발 자세 기준으로 잼
+    (기본: truth.json의 "origin", 없으면 map). start면 출발 자세(poses.csv 앞 start_frames장)로 지도 좌표로 바꿔 비교."""
     truth = load_truth(truth_path)
     radius = float(match_radius if match_radius is not None else truth.get("match_radius", 0.05))
     regions = load_regions(os.path.join(results_dir, "dirt_regions.json"))
-    ev = evaluate(regions, truth["items"], radius)
+    origin = truth_origin or truth.get("origin", "map")
+    items = truth["items"]
+    origin_info = {"mode": origin}
+    if origin == "start":
+        rd = run_dir or _run_dir_of(results_dir)
+        sp = start_pose_of_run(rd, start_frames)
+        items = truth_to_map(items, sp)
+        origin_info.update({"run": rd, "start_pose": [round(sp[0], 4), round(sp[1], 4), round(sp[2], 4)],
+                            "start_yaw_deg": round(math.degrees(sp[2]), 2)})
+    elif origin != "map":
+        raise ValueError("정답 기준(origin)은 map 또는 start: {}".format(origin))
+    ev = evaluate(regions, items, radius)
+    ev["truth_origin"] = origin_info
     from floor_dirt.eval_align import alignment_check
-    ev["alignment"] = alignment_check([r.center for r in regions], truth["items"], radius)   # 원인 찾기용 (성능 수치 아님)
+    ev["alignment"] = alignment_check([r.center for r in regions], items, radius)   # 원인 찾기용 (성능 수치 아님)
     ev["results"] = results_dir
     ev["truth_file"] = truth_path
     with open(os.path.join(results_dir, "evaluation.json"), "w", encoding="utf-8") as f:
@@ -212,8 +268,13 @@ def evaluation_markdown(ev):
     """보고서에 붙일 표."""
     def cm(v):
         return "-" if v is None else "{:.1f}".format(v * 100)
-    lines = ["| 항목 | 값 |", "| --- | --- |",
-             "| 정답 수 | {} |".format(ev["truth"]),
+    lines = ["| 항목 | 값 |", "| --- | --- |"]
+    to = ev.get("truth_origin") or {}
+    if to.get("mode") == "start":
+        sp = to["start_pose"]
+        lines.append("| 정답 기준 | 출발 자세 → 지도 좌표로 변환 (출발 x {:+.3f} m, y {:+.3f} m, yaw {:+.1f}°) |".format(
+            sp[0], sp[1], to["start_yaw_deg"]))
+    lines += ["| 정답 수 | {} |".format(ev["truth"]),
              "| 검출 (재현율) | {} / {} ({}) |".format(ev["found"], ev["truth"],
                                                     "-" if ev["recall"] is None else "{:.0%}".format(ev["recall"])),
              "| 오탐 구역 | {} |".format(ev["false_positives"]),
