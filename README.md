@@ -65,6 +65,7 @@ UOS_IR_2026/
 │   ├── recording.py        녹화 로직: 저장 주기, 사진·스캔 시각 짝짓기, TF 대기열
 │   ├── occupancy.py        LiDAR 지도: OccupancyGrid → pgm/yaml 저장, 지도 뷰어 그림
 │   ├── tegralog.py         젯슨 자원 기록: 녹화·처리 중 tegrastats.log 저장, 메모리·CPU·GPU·온도 요약
+│   ├── offline_pose.py     사진 먼저·위치 나중: raw 사진 기록, 시각별 위치·스캔 붙여 데이터셋 만들기
 │   ├── eval_align.py       평가 보조: 정답 전체를 이동·회전(·좌우 뒤집기)해 구역에 맞춰 보고 기준 차이 원인 짐작
 │   ├── segnet_patrol.py    단순 segNet 정찰: 사진 전체 segNet 바닥 아님 − LiDAR 제외 − ROI 밖 = 오염 → 픽셀을 지도 칸에 누적
 │   ├── seg_detect.py       정찰 오염 찾기 (기본): segNet '바닥 아님' 중 LiDAR·detectNet 물체를 뺀 곳, segNet 실패 사진은 건너뜀
@@ -85,6 +86,8 @@ UOS_IR_2026/
 │   ├── dataset_recorder.py 주행 녹화: 사진 + 찍은 순간의 위치(TF) + LiDAR → data/<run>/
 │   ├── map_viewer.py       지도 뷰어 (RViz 대신): 지도 + 로봇 + LiDAR → 브라우저 :8082
 │   ├── map_saver.py        /map → maps/<이름>.pgm/yaml (기존 지도 백업)
+│   ├── image_recorder.py   사진만 녹화 (웹캠 직접 읽기, 시각만) → data/<run>/raw/
+│   ├── offline_localize.py bag 재생(/clock 직접 발행) + slam_toolbox 위치 추정 → 사진마다 지도 위치
 │   ├── drive_recorder.py   teleop /cmd_vel → routes/<이름>.csv
 │   ├── drive_player.py     routes/<이름>.csv → /cmd_vel (teleop 켜져 있으면 거부, Ctrl+C 즉시 정지)
 │   └── revisit_node.py     재방문: 설 자리로 Nav2 이동 → 멈춤 → 촬영 → 복원율 판정 → revisit.json
@@ -122,6 +125,7 @@ UOS_IR_2026/
 │   ├── test_viz.py         시각화 테스트 (색·방향·빗금·구역 표시, LiDAR 배경, 오버레이, 구역 사진, 디버그 출력)
 │   ├── test_e2e.py         합성 강의실 E2E: 기준 주행 → 정찰 → 오염 3개 검출·오탐 0·위치 오차 2 cm 이내
 │   ├── test_offline.py     오프라인 실행 테스트 (평가 짝짓기, 결과 웹, 스크립트 전체 흐름)
+│   ├── test_offline_pose.py 사진 먼저·위치 나중 테스트 (사진 기록, 시각별 스캔, 위치 없는 사진 제외)
 │   ├── test_eval_align.py  평가 어긋남 확인 테스트 (몸체 앞면 6.4 cm, 회전·이동, 좌우 뒤집힘, 흩어진 오차)
 │   ├── test_anomaly.py     사진 안 오염 찾기 테스트 (종이·이음새·조명·제외, 위치 3 cm 어긋난 정찰에서 오탐 0)
 │   ├── test_segnet_patrol.py 단순 segNet 정찰 테스트 (픽셀 바닥 좌표, LiDAR 물체 제외, 위치 어긋난 정찰에서 오염 3개만)
@@ -199,6 +203,25 @@ conda activate test1001
 ```bash
 conda activate test1001
 ./scripts/lidar_yaw_check.sh --side back right      # 벽이 있는 쪽 (front, back, left, right)
+```
+
+### 사진 먼저, 위치는 나중에 (주행 중 위치 추정 없이)
+
+주행 중에는 사진과 rosbag(/scan, /odom, /tf)만 기록하고, 위치는 주행 후 bag을 천천히 재생하며 계산해 사진에 붙입니다.
+
+**주행 (robot.sh만 켜고 — localize.sh·camera.sh·monitor.sh는 끔):**
+
+```bash
+conda activate test1001
+./scripts/record_raw.sh patrol_1 --rate 3                                   # 끝나면 Ctrl+C → data/patrol_1/raw/
+./scripts/drive_play.sh box_lanes                                           # 다른 터미널
+```
+
+**주행 후 위치 계산 (로봇 없이 가능) → data/patrol_1/ (frames, poses.csv, scans):**
+
+```bash
+conda activate test1001
+./scripts/localize_offline.sh patrol_1 --map maps/classroom_box_7.yaml --speed 0.5
 ```
 
 ### 실시간 모니터링 (젯슨 → 노트북 브라우저)

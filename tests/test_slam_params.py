@@ -51,3 +51,10 @@ def test_bad_config_rejected(tmp_path):
     p.write_text("amcl:\n  ros__parameters: {}\n")
     with pytest.raises(ValueError):
         load(str(p))
+
+
+def test_localization_sim_time(tmp_path):
+    p = localization_config(load(CFG), str(tmp_path / "box"), use_sim_time=True)["slam_toolbox"]["ros__parameters"]
+    assert p["use_sim_time"] is True
+    p = localization_config(load(CFG), str(tmp_path / "box"))["slam_toolbox"]["ros__parameters"]
+    assert p["use_sim_time"] is False
