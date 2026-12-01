@@ -36,7 +36,8 @@ detect:                   # [3] 정찰 오염 찾기 방식 (2026-12-01 변경)
   open_cells: 2           # 이 칸 수보다 가는 선(타일 이음새)·점 잡음 제거 (anomaly·segnet)
 
 segnet_patrol:            # 단순 segNet 정찰 (scripts/segnet_patrol.py): 사진 → segNet 바닥 아님 → LiDAR 제외 빼기 → 오염
-  max_dist: 0.8           # [m] 바닥 좌표가 로봇 앞 이 거리 안인 픽셀만 (먼 곳은 바닥 좌표 오차가 큼)
+  use_roi: true           # 위 roi 사각형 안 픽셀만 판단 (화면 가장자리는 왜곡·좌표 오차가 큼)
+  max_dist: 0.8           # [m] use_roi: false일 때 로봇 앞 이 거리 안 픽셀만
   open_px: 5              # [픽셀] 이보다 작은 '바닥 아님' 점 잡음 제거 (0 = 안 함)
   stride: 2               # 지도에 올릴 때 픽셀을 몇 칸마다 쓸지 (속도)
                           # LiDAR 제외는 exclusion.lidar_radius·lidar_shadow, 누적은 dirt_map 설정을 그대로 쓴다

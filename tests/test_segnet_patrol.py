@@ -24,7 +24,7 @@ class FakeSegNet:
 
 def _params():
     p = load_params()
-    p["segnet_patrol"] = {"max_dist": 0.8, "open_px": 5, "stride": 2}
+    p["segnet_patrol"] = {"use_roi": True, "max_dist": 0.8, "open_px": 5, "stride": 2}
     return p
 
 
@@ -38,6 +38,17 @@ def test_pixel_floor_matches_homography():
     pf = pixel_floor(cam.floor_homography(), (cam.height, cam.width), 0.8)
     assert pf.valid.any() and np.nanmax(pf.xy[pf.valid][:, 0]) < 0.8
     assert (pf.xy[pf.valid][:, 0] > 0).all()
+
+
+def test_roi_limits_pixels():
+    p = _params()
+    cam = wide_camera()
+    full = pixel_floor(cam.floor_homography(), (cam.height, cam.width), 0.8)
+    roi = pixel_floor(cam.floor_homography(), (cam.height, cam.width), 0.8, p["roi"])
+    assert 0 < roi.valid.sum() < full.valid.sum()
+    xy = roi.xy[roi.valid]
+    assert xy[:, 0].min() >= p["roi"]["x_min"] and xy[:, 0].max() <= p["roi"]["x_max"]
+    assert xy[:, 1].min() >= p["roi"]["y_min"] and xy[:, 1].max() <= p["roi"]["y_max"]
 
 
 def test_lidar_excluded_object_is_not_dirt():
@@ -64,7 +75,6 @@ def test_lidar_excluded_object_is_not_dirt():
 def test_run_finds_dirt_on_map_with_pose_bias():
     """위치 x +3 cm, y −2 cm, 1° 어긋남. 물체(가방·신발)는 LiDAR가 본다고 두면 오염 3개만 구역."""
     p = _params()
-    p["segnet_patrol"]["max_dist"] = 0.6        # 합성 바닥 그림 끝(x 3.1 m) 너머를 보지 않게 (실기에선 벽을 LiDAR가 봄)
     scene = classroom_scene(seed=0, n_old_stains=0)
     cam = wide_camera()
     H = cam.floor_homography()

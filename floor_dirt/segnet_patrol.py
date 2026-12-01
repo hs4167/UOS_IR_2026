@@ -8,7 +8,8 @@ ROI 자르기·색 비교·기준 비교 없이 아래 단계만 한다.
      (segNet은 장면 전체를 보고 판단하므로, 일부를 지운 사진이 아니라 전체 사진에 돌린 뒤 마스크를 뺀다.
       'LiDAR 제외 → segNet'과 'segNet → LiDAR 제외'의 결과는 같다)
   3. LiDAR 제외 영역 빼기 (기존 4단계와 같은 규칙: LiDAR 점 주변 lidar_radius + 점 뒤쪽 lidar_shadow)
-     + 바닥 좌표로 바꿀 수 없는 픽셀(카메라 앞 max_dist 밖) 빼기
+     + ROI(params roi, 바퀴 축 앞 19~45 cm, 좌우 ±18 cm) 밖 픽셀 빼기 (use_roi: false면 카메라 앞 max_dist 안 전체)
+       화면 가장자리는 렌즈 왜곡·바닥 좌표 오차가 커서 ROI 안만 판단한다
   4. 남은 '바닥 아님' = 오염 픽셀 → 지도 칸에 올려 누적 (칸의 픽셀 절반 이상이 오염이면 그 칸 hit)
      → 확률 누적·구역 묶기는 기존 DirtMap 그대로
 
@@ -32,8 +33,9 @@ class PixelFloor(NamedTuple):
     valid: np.ndarray     # (h, w) bool: 로봇 앞 0 < x < max_dist, |y| < max_dist
 
 
-def pixel_floor(H, shape, max_dist):
-    # type: (np.ndarray, tuple, float) -> PixelFloor
+def pixel_floor(H, shape, max_dist, roi=None):
+    # type: (np.ndarray, tuple, float, Optional[dict]) -> PixelFloor
+    """roi (params roi: x_min, x_max, y_min, y_max)가 있으면 그 사각형 안 픽셀만 valid."""
     h, w = shape[:2]
     u, v = np.meshgrid(np.arange(w, dtype=np.float64) + 0.5, np.arange(h, dtype=np.float64) + 0.5)
     hom = np.stack([u.ravel(), v.ravel(), np.ones(u.size)], axis=1) @ np.asarray(H, np.float64).T
@@ -43,6 +45,9 @@ def pixel_floor(H, shape, max_dist):
     xy = xy.reshape(h, w, 2)
     with np.errstate(invalid="ignore"):
         valid = ok.reshape(h, w) & (xy[..., 0] > 0) & (xy[..., 0] < max_dist) & (np.abs(xy[..., 1]) < max_dist)
+        if roi is not None:
+            valid &= ((xy[..., 0] >= float(roi["x_min"])) & (xy[..., 0] <= float(roi["x_max"]))
+                      & (xy[..., 1] >= float(roi["y_min"])) & (xy[..., 1] <= float(roi["y_max"])))
     return PixelFloor(xy, valid)
 
 
@@ -146,7 +151,11 @@ def stage_image(img, fr, scan, H, text=""):
         cv2.putText(p, s, (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
         return p
 
-    p1 = label(img.copy(), "1 original " + text)
+    p1 = img.copy()
+    if not fr.usable.all():
+        edge = cv2.morphologyEx((fr.usable | fr.lidar_ex).astype(np.uint8), cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+        p1[edge > 0] = (0, 140, 255)                  # 판단 영역(ROI) 테두리 = 주황
+    p1 = label(p1, "1 original + area (orange) " + text)
     p2 = tint(img, fr.lidar_ex, (255, 0, 255), 0.5)
     if scan is not None and len(scan):
         for u, v in robot_to_pixel(H, scan[scan[:, 0] > 0.05]):
@@ -172,7 +181,7 @@ def run_frames(frames, segnet, H, grid, params, maps=None, on_frame=None):
     for f in frames:
         img = undistort(f.image, maps) if maps is not None else f.image
         if pf is None or pf.valid.shape != img.shape[:2]:
-            pf = pixel_floor(H, img.shape, float(cfg["max_dist"]))
+            pf = pixel_floor(H, img.shape, float(cfg["max_dist"]), params["roi"] if cfg.get("use_roi", True) else None)
         fr = detect_frame(~segnet.floor_mask(img), pf, f.scan, cfg)
         accumulate(dm, fr, pf, f.pose, f.frame_id, int(cfg.get("stride", 2)))
         path.append(tuple(f.pose))

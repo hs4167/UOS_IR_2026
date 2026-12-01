@@ -65,7 +65,7 @@ UOS_IR_2026/
 │   ├── recording.py        녹화 로직: 저장 주기, 사진·스캔 시각 짝짓기, TF 대기열
 │   ├── occupancy.py        LiDAR 지도: OccupancyGrid → pgm/yaml 저장, 지도 뷰어 그림
 │   ├── tegralog.py         젯슨 자원 기록: 녹화·처리 중 tegrastats.log 저장, 메모리·CPU·GPU·온도 요약
-│   ├── segnet_patrol.py    단순 segNet 정찰: 사진 전체 segNet 바닥 아님 − LiDAR 제외 = 오염 → 픽셀을 지도 칸에 누적
+│   ├── segnet_patrol.py    단순 segNet 정찰: 사진 전체 segNet 바닥 아님 − LiDAR 제외 − ROI 밖 = 오염 → 픽셀을 지도 칸에 누적
 │   ├── seg_detect.py       정찰 오염 찾기 (기본): segNet '바닥 아님' 중 LiDAR·detectNet 물체를 뺀 곳, segNet 실패 사진은 건너뜀
 │   ├── anomaly.py          정찰 오염 찾기: 사진 한 장 안에서 주변 바닥(중앙값 배경)과 색이 다른 곳, 위치 오차와 무관
 │   ├── inspect_stages.py   처리 단계 확인 그림: 원본·segNet·detectNet·LiDAR 제외·격자·판단 6칸 + 단계별 숫자
@@ -356,7 +356,7 @@ python scripts/run_patrol.py --run data/<정찰 run> --map maps/classroom.yaml -
 python scripts/run_patrol.py --run data/<정찰 run> --map maps/classroom.yaml --method reference --reference maps/reference   # 기준과 비교 (예전)
 ```
 
-**단순 segNet 정찰 (사진 → segNet 바닥 아님 → LiDAR 제외 빼기 → 오염 → 지도, 결과 results/<정찰 run>_seg/):**
+**단순 segNet 정찰 (사진 → segNet 바닥 아님 → LiDAR 제외·ROI 밖 빼기 → 오염 → 지도, 결과 results/<정찰 run>_seg/):**
 
 ```bash
 python scripts/segnet_patrol.py --run data/<정찰 run> --map maps/classroom.yaml
