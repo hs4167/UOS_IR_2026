@@ -65,6 +65,7 @@ UOS_IR_2026/
 │   ├── recording.py        녹화 로직: 저장 주기, 사진·스캔 시각 짝짓기, TF 대기열
 │   ├── occupancy.py        LiDAR 지도: OccupancyGrid → pgm/yaml 저장, 지도 뷰어 그림
 │   ├── tegralog.py         젯슨 자원 기록: 녹화·처리 중 tegrastats.log 저장, 메모리·CPU·GPU·온도 요약
+│   ├── segnet_patrol.py    단순 segNet 정찰: 사진 전체 segNet 바닥 아님 − LiDAR 제외 = 오염 → 픽셀을 지도 칸에 누적
 │   ├── seg_detect.py       정찰 오염 찾기 (기본): segNet '바닥 아님' 중 LiDAR·detectNet 물체를 뺀 곳, segNet 실패 사진은 건너뜀
 │   ├── anomaly.py          정찰 오염 찾기: 사진 한 장 안에서 주변 바닥(중앙값 배경)과 색이 다른 곳, 위치 오차와 무관
 │   ├── inspect_stages.py   처리 단계 확인 그림: 원본·segNet·detectNet·LiDAR 제외·격자·판단 6칸 + 단계별 숫자
@@ -121,6 +122,7 @@ UOS_IR_2026/
 │   ├── test_e2e.py         합성 강의실 E2E: 기준 주행 → 정찰 → 오염 3개 검출·오탐 0·위치 오차 2 cm 이내
 │   ├── test_offline.py     오프라인 실행 테스트 (평가 짝짓기, 결과 웹, 스크립트 전체 흐름)
 │   ├── test_anomaly.py     사진 안 오염 찾기 테스트 (종이·이음새·조명·제외, 위치 3 cm 어긋난 정찰에서 오탐 0)
+│   ├── test_segnet_patrol.py 단순 segNet 정찰 테스트 (픽셀 바닥 좌표, LiDAR 물체 제외, 위치 어긋난 정찰에서 오염 3개만)
 │   ├── test_seg_detect.py  segNet 방식 테스트 (색 기반 segNet 대역: 종이 hit, 가는 선 제거, 실패 사진 건너뜀, 위치 어긋난 정찰)
 │   ├── test_inspect_stages.py 단계 확인 그림 테스트 (종이 hit, LiDAR·detectNet 제외 수치, 스크립트 출력)
 │   ├── test_drive_log.py   주행 녹화·재생 테스트 (대기 시간 제거, 명령 유지, 경로 계산, 저장)
@@ -352,6 +354,14 @@ python scripts/run_reference.py --run data/<기준 run> --map maps/classroom.yam
 python scripts/run_patrol.py --run data/<정찰 run> --map maps/classroom.yaml        # segNet '바닥 아님' (기본, 젯슨)
 python scripts/run_patrol.py --run data/<정찰 run> --map maps/classroom.yaml --method anomaly   # 사진 안에서 주변과 색이 다른 곳
 python scripts/run_patrol.py --run data/<정찰 run> --map maps/classroom.yaml --method reference --reference maps/reference   # 기준과 비교 (예전)
+```
+
+**단순 segNet 정찰 (사진 → segNet 바닥 아님 → LiDAR 제외 빼기 → 오염 → 지도, 결과 results/<정찰 run>_seg/):**
+
+```bash
+python scripts/segnet_patrol.py --run data/<정찰 run> --map maps/classroom.yaml
+python scripts/evaluate.py --results results/<정찰 run>_seg --truth data/<정찰 run>/truth.json
+python -m http.server 8001 --directory results/<정찰 run>_seg/stages     # 단계 4칸 그림 (원본 | LiDAR 제외 | segNet | 오염)
 ```
 
 **처리 단계 확인 (프레임별 6칸 그림: 원본+ROI → segNet → detectNet → LiDAR 제외 → 위에서 본 격자 → 판단):**
