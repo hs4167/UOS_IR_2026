@@ -100,13 +100,21 @@ def run_patrol(run_dir, reference_dir, out_dir, params, H, maps=None, map_yaml=N
                update_interval=None, quiet=False, excluder=None):
     # type: (str, str, str, dict, np.ndarray, Optional[tuple], Optional[str], str, Optional[float], bool, object) -> list
     """정찰 주행 데이터셋 → out_dir(results/<run>)에 결과. update_interval초마다 지도·json 중간 저장(웹 확인용)."""
-    reference = FloorGrid.load(reference_dir)
+    method = str(params.get("detect", {}).get("method", "reference"))
+    reference = FloorGrid.load(reference_dir) if (method == "reference" or (
+        reference_dir and os.path.isfile(os.path.join(reference_dir, "reference.yaml")))) else None
+    if method == "anomaly" and map_yaml:
+        grid = GridMeta.from_lidar_map(map_yaml, float(params["grid"]["resolution"]))   # 기준 없이 지도로 격자
+    elif reference is not None:
+        grid = reference.grid
+    else:
+        raise ValueError("anomaly 방식은 --map(LiDAR 지도 yaml)이 필요합니다")
     os.makedirs(out_dir, exist_ok=True)
-    background = lidar_background(map_yaml, reference.grid) if map_yaml else None
+    background = lidar_background(map_yaml, grid) if map_yaml else None
     timer = StageTimer(PATROL_STAGES, os.path.join(out_dir, "timing.csv"))
     dbg_cfg = dict(params["debug"], output=debug_output)
     debug = DebugOutput(dbg_cfg, os.path.join(out_dir, "debug")) if debug_output != "none" else None
-    pt = Patroller(params, reference, H, undistort_maps=maps, timer=timer, debug=debug, excluder=excluder)
+    pt = Patroller(params, reference, H, grid=grid, undistort_maps=maps, timer=timer, debug=debug, excluder=excluder)
     ds = FrameDataset(run_dir)
     run = os.path.basename(os.path.normpath(run_dir))
     interval = float(params["viz"]["update_interval_s"] if update_interval is None else update_interval)
@@ -125,7 +133,8 @@ def run_patrol(run_dir, reference_dir, out_dir, params, H, maps=None, map_yaml=N
         resources = tlog.stop()
     regions = pt.export(out_dir, run=run, background=background, get_frame=ds.__getitem__)
     pt.close()
-    _write_info(out_dir, {"kind": "patrol", "run": run_dir, "reference": reference_dir, "map": map_yaml,
+    _write_info(out_dir, {"kind": "patrol", "method": method, "run": run_dir,
+                          "reference": reference_dir if reference is not None else None, "map": map_yaml,
                           "frames": len(ds), "regions": len(regions), "resources": resources, "params": params})
     return regions
 

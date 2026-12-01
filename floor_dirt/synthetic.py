@@ -190,7 +190,7 @@ def _paint(img, res, item, origin=(0.0, 0.0)):
     img[y0:y1, x0:x1] = item.color
 
 
-def classroom_scene(seed=0, light_gain=1.10, res=0.002, size=(3.6, 3.0), origin=(-0.5, 0.0)):
+def classroom_scene(seed=0, light_gain=1.10, res=0.002, size=(3.6, 3.0), origin=(-0.5, 0.0), n_old_stains=6):
     """30 cm 타일(2 mm 이음새, 타일마다 색 조금씩 다름) + 오래된 얼룩 + 미세 무늬 바닥.
 
     바닥 그림은 지도 x -0.5~3.1, y 0~3 m. 주행 중 ROI가 바닥 그림 밖으로 나가지 않게 넉넉히 둔다.
@@ -206,7 +206,7 @@ def classroom_scene(seed=0, light_gain=1.10, res=0.002, size=(3.6, 3.0), origin=
     img += rng.uniform(-3, 3, (h, w, 1))                     # 미세 무늬
     img[::tile, :] = (120, 125, 130)                          # 이음새
     img[:, ::tile] = (120, 125, 130)
-    for _ in range(6):                                        # 오래된 얼룩 (기준에도 있음 → 무시해야 함)
+    for _ in range(n_old_stains):                             # 오래된 얼룩 (기준에도 있음 → 기준 비교 방식은 무시해야 함)
         _paint(img, res, Item("old", rng.uniform(0.5, 2.5), rng.uniform(1.1, 1.9), 0.03, 0.03, (130, 145, 160)), origin)
     clean = np.clip(img, 0, 255).astype(np.uint8)
 

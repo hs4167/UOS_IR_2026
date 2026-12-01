@@ -8,3 +8,5 @@ roi:
   y_max: 0.25
 revisit:
   standoff: 0.35
+detect:
+  method: reference       # 기존 합성 테스트는 기준 비교 방식 (anomaly 방식은 tests/test_anomaly.py에서 직접 지정)

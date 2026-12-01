@@ -15,6 +15,7 @@ from typing import Callable, List, NamedTuple, Optional
 import cv2
 import numpy as np
 
+from floor_dirt.anomaly import detect_window
 from floor_dirt.compare import CompareResult, compare_warp
 from floor_dirt.dataset import Frame
 from floor_dirt.debug_stream import DebugOutput
@@ -127,11 +128,21 @@ class ReferenceBuilder(_FrameProcessor):
 class Patroller(_FrameProcessor):
     """[3] 정찰 주행: 프레임마다 기준과 비교해 오염 확률을 갱신."""
 
-    def __init__(self, params, reference, H, **kw):
-        # type: (dict, FloorGrid, np.ndarray, ...) -> None
-        super().__init__(params, reference.grid, H, PATROL_STAGES, **kw)
+    def __init__(self, params, reference, H, grid=None, **kw):
+        # type: (dict, Optional[FloorGrid], np.ndarray, Optional[GridMeta], ...) -> None
+        """params detect.method: anomaly = 사진 한 장 안에서 주변과 다른 곳 (기준 불필요, grid 필요)
+                                 reference = 기준 바닥과 비교 (예전 방식)."""
+        self.method = str(params.get("detect", {}).get("method", "reference"))
+        if self.method not in ("anomaly", "reference"):
+            raise ValueError("detect.method는 anomaly 또는 reference: {}".format(self.method))
+        if self.method == "reference" and reference is None:
+            raise ValueError("detect.method: reference에는 기준(maps/reference)이 필요합니다")
+        g = grid if grid is not None else (reference.grid if reference is not None else None)
+        if g is None:
+            raise ValueError("격자 정의가 없습니다 (anomaly 방식은 LiDAR 지도 yaml로 격자를 만듭니다)")
+        super().__init__(params, g, H, PATROL_STAGES, **kw)
         self.reference = reference
-        self.dirt_map = DirtMap(reference.grid, params["dirt_map"])
+        self.dirt_map = DirtMap(g, params["dirt_map"])
         self.path = []  # type: List[tuple]
         self.offsets = []  # type: List[float]
 
@@ -141,13 +152,18 @@ class Patroller(_FrameProcessor):
         cmp = None
         if prep.warp is not None:
             with self.timer.stage("compare"):
-                cmp = compare_warp(prep.warp, self.reference, self.params["compare"], mask=prep.keep)
+                if self.method == "anomaly":
+                    cmp = detect_window(prep.warp, self.params["detect"], mask=prep.keep)
+                else:
+                    cmp = compare_warp(prep.warp, self.reference, self.params["compare"], mask=prep.keep)
             with self.timer.stage("update"):
                 self.dirt_map.update_compare(prep.warp, cmp, frame.frame_id, mask=prep.keep)
             self.offsets.append(cmp.offset)
-        self._debug(frame.frame_id, prep, hit=None if cmp is None else cmp.hit,
-                    lines=[] if cmp is None else ["light offset {:+.1f}".format(cmp.offset),
-                                                  "hit {}".format(int(cmp.hit.sum()))])
+        lines = []
+        if cmp is not None:
+            lines = (["thr {:.1f}".format(float(cmp.thr.max()))] if self.method == "anomaly"
+                     else ["light offset {:+.1f}".format(cmp.offset)]) + ["hit {}".format(int(cmp.hit.sum()))]
+        self._debug(frame.frame_id, prep, hit=None if cmp is None else cmp.hit, lines=lines)
         self.path.append(tuple(frame.pose))
         self.n_frames += 1
         timing = self.timer.end_frame(frame.frame_id)
@@ -189,6 +205,7 @@ class Patroller(_FrameProcessor):
             "summary": self.dirt_map.summary(),
             "photos": {str(k): v for k, v in photos.items()},
             "light_offset_median": float(np.median(self.offsets)) if self.offsets else 0.0,
+            "detect_method": self.method,
             "map_scale": scale,
         })
         return regions

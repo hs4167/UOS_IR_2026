@@ -24,6 +24,14 @@ reference:                # [2] 기준 바닥 격자
   min_count: 3            # 이 횟수 이상 본 칸만 기준으로 인정 (적으면 "확인 불가")
   coverage_warn: 0.9      # 바닥 칸 중 기준 있는 비율이 이보다 낮으면 재주행 권고
 
+detect:                   # [3] 정찰 오염 찾기 방식 (2026-12-01 변경)
+  method: anomaly         # anomaly: 정찰 사진 한 장 안에서 주변 바닥과 다른 곳 (기준 불필요, 위치 오차와 무관)
+                          # reference: 기준 주행 바닥과 비교 (예전 방식, 아래 compare 설정 사용)
+  background_kernel: 21   # [칸=cm] 배경(주변 바닥) 중앙값 창. 찾을 오염보다 2배 이상 크게
+  k: 4.0                  # 임계값 = max(중앙값 + k * 바닥 잡음(MAD), min_thr)
+  min_thr: 12.0           # 최소 임계값 (OpenCV 8비트 Lab 거리)
+  open_cells: 2           # 이 칸 수보다 가는 선(타일 이음새)·점 잡음 제거
+
 compare:
   method: delta_e         # sad_gray(기준선, 밝기만) | delta_e(밝기+색) | chroma_diff(색만)
   offset_correction: true # 창마다 밝기 차이 중앙값을 빼서 조명 변화 상쇄 (sad_gray, delta_e)
