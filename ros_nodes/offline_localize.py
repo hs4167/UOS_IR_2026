@@ -3,7 +3,8 @@
 
 scripts/localize_offline.sh가 slam_toolbox(localization 모드, use_sim_time)와 함께 실행한다. 젯슨 conda test1001 + Foxy.
 
-- Foxy의 `ros2 bag play`는 /clock을 내지 않아서, 이 노드가 bag을 직접 읽어(rosbag2_py) /clock과 메시지를 같이 낸다.
+- Foxy의 `ros2 bag play`는 /clock을 내지 않아서, 이 노드가 bag을 직접 읽어 /clock과 메시지를 같이 낸다
+  (bag의 SQLite 파일을 파이썬 기본 sqlite3로 읽음 — rosbag2_py 불필요).
   slam_toolbox는 bag 시각을 '현재 시각'으로 보고 녹화 때와 똑같은 순서로 계산한다. --speed로 느리게 재생할 수 있다.
 - bag의 /tf_static은 쓰지 않고 base_footprint → base_scan(LiDAR 위치, params exclusion.lidar_origin)만 직접 낸다.
 - 재생이 끝나면 쌓인 TF로 각 사진 시각의 map → base_footprint를 구해 data/<run>/ 데이터셋을 만든다.
@@ -23,7 +24,7 @@ import numpy as np  # noqa: E402
 
 from floor_dirt.config import load_params  # noqa: E402
 from floor_dirt.masks import scan_to_points  # noqa: E402
-from floor_dirt.offline_pose import ScanIndex, assemble_dataset, raw_dir, read_image_log  # noqa: E402
+from floor_dirt.offline_pose import ScanIndex, assemble_dataset, raw_dir, read_bag_sqlite, read_image_log  # noqa: E402
 from floor_dirt.recording import quat_to_yaw  # noqa: E402
 
 TOPICS = ("/scan", "/odom", "/tf")
@@ -39,7 +40,6 @@ def main():
     args = ap.parse_args()
 
     import rclpy
-    import rosbag2_py
     import tf2_ros
     from geometry_msgs.msg import TransformStamped
     from rclpy.duration import Duration
@@ -58,19 +58,13 @@ def main():
     if not images:
         raise SystemExit("사진이 없습니다: {}/raw/images.csv".format(args.run))
 
-    reader = rosbag2_py.SequentialReader()
-    reader.open(rosbag2_py.StorageOptions(uri=bag_dir, storage_id="sqlite3"),
-                rosbag2_py.ConverterOptions(input_serialization_format="cdr", output_serialization_format="cdr"))
-    types = {t.name: t.type for t in reader.get_all_topics_and_types()}
-    missing = [t for t in TOPICS if t not in types]
+    try:
+        types, msgs = read_bag_sqlite(bag_dir, TOPICS)
+    except FileNotFoundError as e:
+        raise SystemExit(str(e))
+    missing = [t for t in TOPICS if t not in types or not any(m[1] == t for m in msgs)]
     if missing:
-        raise SystemExit("bag에 없는 토픽: {} (녹화 때 robot.sh가 켜져 있었나요?)".format(missing))
-    msgs = []
-    while reader.has_next():
-        topic, data, t = reader.read_next()
-        if topic in TOPICS:
-            msgs.append((t, topic, data))
-    msgs.sort(key=lambda m: m[0])
+        raise SystemExit("bag에 없는(또는 메시지가 없는) 토픽: {} (녹화 때 robot.sh가 켜져 있었나요?)".format(missing))
     t0, t1 = msgs[0][0], msgs[-1][0]
     dur = (t1 - t0) * 1e-9
     print("[offline] bag {:.0f}초, 메시지 {}개, 사진 {}장, 재생 {}배속 (약 {:.0f}초)".format(

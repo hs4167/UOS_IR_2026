@@ -55,3 +55,30 @@ def test_assemble_dataset_with_poses_and_gaps(tmp_path):
     assert f0.frame_id == 0 and abs(f0.pose[0]) < 1e-9 and f0.scan is not None
     assert f0.image.shape == (8, 8, 3)
     assert abs(ds[2].stamp - rows[3][1]) < 1e-5      # raw 2번은 빠지고 3번이 이어짐
+
+
+def test_read_bag_sqlite_without_rosbag2_py(tmp_path):
+    """Foxy rosbag2 sqlite3 형식(topics, messages 표)을 파이썬 기본 sqlite3로 읽는다."""
+    import sqlite3
+
+    from floor_dirt.offline_pose import read_bag_sqlite
+
+    bag = tmp_path / "bag"
+    bag.mkdir()
+    con = sqlite3.connect(str(bag / "bag_0.db3"))
+    con.execute("CREATE TABLE topics(id INTEGER PRIMARY KEY, name TEXT, type TEXT, serialization_format TEXT, "
+                "offered_qos_profiles TEXT)")
+    con.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY, topic_id INTEGER, timestamp INTEGER, data BLOB)")
+    con.executemany("INSERT INTO topics VALUES (?,?,?,?,?)", [(1, "/scan", "sensor_msgs/msg/LaserScan", "cdr", ""),
+                                                               (2, "/odom", "nav_msgs/msg/Odometry", "cdr", ""),
+                                                               (3, "/rosout", "rcl_interfaces/msg/Log", "cdr", "")])
+    con.executemany("INSERT INTO messages(topic_id, timestamp, data) VALUES (?,?,?)",
+                    [(2, 30, b"o1"), (1, 10, b"s1"), (3, 20, b"x"), (1, 40, b"s2")])
+    con.commit()
+    con.close()
+    types, msgs = read_bag_sqlite(str(bag), ("/scan", "/odom"))
+    assert types["/scan"] == "sensor_msgs/msg/LaserScan"
+    assert msgs == [(10, "/scan", b"s1"), (30, "/odom", b"o1"), (40, "/scan", b"s2")]   # 시각순, 다른 토픽 제외
+    import pytest
+    with pytest.raises(FileNotFoundError):
+        read_bag_sqlite(str(tmp_path), ("/scan",))

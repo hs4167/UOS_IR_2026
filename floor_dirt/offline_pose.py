@@ -14,7 +14,9 @@
 
 import bisect
 import csv
+import glob
 import os
+import sqlite3
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import cv2
@@ -108,3 +110,34 @@ def assemble_dataset(run_dir, pose_at, scans, slop=0.05, meta=None):
             wr.write(Frame(st["saved"], t, tuple(float(v) for v in pose), img, scan))
             st["saved"] += 1
     return st
+
+
+def read_bag_sqlite(bag_dir, topics):
+    # type: (str, Sequence[str]) -> Tuple[Dict[str, str], List[Tuple[int, str, bytes]]]
+    """rosbag2(sqlite3 저장 형식)를 rosbag2_py 없이 읽는다 → ({토픽: 메시지 타입}, [(시각 ns, 토픽, CDR 바이트)] 시각순).
+
+    Foxy rosbag2 기본 저장 형식은 <bag>/<이름>_0.db3 (SQLite): topics(id, name, type, ...), messages(topic_id, timestamp, data).
+    메시지 바이트는 rclpy.serialization.deserialize_message로 푼다 (ROS 쪽에서).
+    """
+    files = sorted(glob.glob(os.path.join(bag_dir, "*.db3")))
+    if not files:
+        raise FileNotFoundError("bag 파일(*.db3)이 없습니다: {}".format(bag_dir))
+    types = {}  # type: Dict[str, str]
+    msgs = []   # type: List[Tuple[int, str, bytes]]
+    for path in files:
+        con = sqlite3.connect(path)
+        try:
+            ids = {}
+            for tid, name, typ in con.execute("SELECT id, name, type FROM topics"):
+                types[name] = typ
+                if name in topics:
+                    ids[tid] = name
+            if ids:
+                q = "SELECT topic_id, timestamp, data FROM messages WHERE topic_id IN ({}) ORDER BY timestamp".format(
+                    ",".join("?" * len(ids)))
+                for tid, ts, data in con.execute(q, list(ids)):
+                    msgs.append((int(ts), ids[tid], bytes(data)))
+        finally:
+            con.close()
+    msgs.sort(key=lambda m: m[0])
+    return types, msgs
