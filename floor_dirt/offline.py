@@ -171,9 +171,15 @@ def evaluate(regions, truth_items, match_radius=0.05):
     items = []
     for ti, t in enumerate(truth_items):
         m = [x for x in matches if x[0] == ti]
-        items.append({"name": t.get("name", "item{}".format(ti)), "x": t["x"], "y": t["y"],
-                      "found": bool(m), "region": regions[m[0][1]].id if m else None,
-                      "error_m": round(m[0][2], 4) if m else None})
+        item = {"name": t.get("name", "item{}".format(ti)), "x": t["x"], "y": t["y"],
+                "found": bool(m), "region": regions[m[0][1]].id if m else None,
+                "error_m": round(m[0][2], 4) if m else None}
+        if regions:                                   # 가장 가까운 구역 (짝이 안 됐어도: 어긋난 방향 확인용)
+            near = min(regions, key=lambda r: math.hypot(r.center[0] - float(t["x"]), r.center[1] - float(t["y"])))
+            item["nearest"] = {"region": near.id, "dx_m": round(near.center[0] - float(t["x"]), 4),
+                               "dy_m": round(near.center[1] - float(t["y"]), 4),
+                               "dist_m": round(math.hypot(near.center[0] - float(t["x"]), near.center[1] - float(t["y"])), 4)}
+        items.append(item)
     fps = [r for ri, r in enumerate(regions) if ri not in used_r]
     n = len(truth_items)
     return {
@@ -193,6 +199,8 @@ def evaluate_results(results_dir, truth_path, match_radius=None):
     radius = float(match_radius if match_radius is not None else truth.get("match_radius", 0.05))
     regions = load_regions(os.path.join(results_dir, "dirt_regions.json"))
     ev = evaluate(regions, truth["items"], radius)
+    from floor_dirt.eval_align import alignment_check
+    ev["alignment"] = alignment_check([r.center for r in regions], truth["items"], radius)   # 원인 찾기용 (성능 수치 아님)
     ev["results"] = results_dir
     ev["truth_file"] = truth_path
     with open(os.path.join(results_dir, "evaluation.json"), "w", encoding="utf-8") as f:
@@ -215,6 +223,24 @@ def evaluation_markdown(ev):
         lines.append("| {} | ({:.2f}, {:.2f}) | {} | {} | {} |".format(
             it["name"], it["x"], it["y"], "O" if it["found"] else "X",
             "-" if it["region"] is None else it["region"], cm(it["error_m"])))
+    if any("nearest" in it for it in ev["items"]):
+        lines += ["", "**정답별 가장 가까운 검출 구역 (구역 − 정답)**", "",
+                  "| 정답 | 구역 | dx [cm] | dy [cm] | 거리 [cm] |", "| --- | --- | --- | --- | --- |"]
+        for it in ev["items"]:
+            n = it.get("nearest")
+            if n:
+                lines.append("| {} | {} | {:+.1f} | {:+.1f} | {:.1f} |".format(
+                    it["name"], n["region"], n["dx_m"] * 100, n["dy_m"] * 100, n["dist_m"] * 100))
+    a = ev.get("alignment")
+    if a:
+        lines += ["", "**전체 어긋남 확인 (원인 찾기용, 성능 수치 아님)**: 정답 전체를 한 번에 옮겨 구역에 맞춰 본 결과", "",
+                  "| 항목 | 값 |", "| --- | --- |",
+                  "| 좌우(y) 뒤집기 | {} |".format("필요" if a["mirrored_y"] else "아님"),
+                  "| 회전 (출발점 기준) | {:+.1f}° |".format(a["rotation_deg"]),
+                  "| 이동 x, y | {:+.1f} cm, {:+.1f} cm |".format(a["translation_m"][0] * 100, a["translation_m"][1] * 100),
+                  "| 맞춘 뒤 검출 | {} / {} |".format(a["found_after"], a["truth"]),
+                  "| 맞춘 뒤 남는 오차 평균 | {} cm |".format(cm(a["residual_mean_m"])), ""]
+        lines += ["- " + h for h in a["hints"]]
     return "\n".join(lines)
 
 

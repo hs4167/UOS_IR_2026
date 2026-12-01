@@ -65,6 +65,7 @@ UOS_IR_2026/
 │   ├── recording.py        녹화 로직: 저장 주기, 사진·스캔 시각 짝짓기, TF 대기열
 │   ├── occupancy.py        LiDAR 지도: OccupancyGrid → pgm/yaml 저장, 지도 뷰어 그림
 │   ├── tegralog.py         젯슨 자원 기록: 녹화·처리 중 tegrastats.log 저장, 메모리·CPU·GPU·온도 요약
+│   ├── eval_align.py       평가 보조: 정답 전체를 이동·회전(·좌우 뒤집기)해 구역에 맞춰 보고 기준 차이 원인 짐작
 │   ├── segnet_patrol.py    단순 segNet 정찰: 사진 전체 segNet 바닥 아님 − LiDAR 제외 − ROI 밖 = 오염 → 픽셀을 지도 칸에 누적
 │   ├── seg_detect.py       정찰 오염 찾기 (기본): segNet '바닥 아님' 중 LiDAR·detectNet 물체를 뺀 곳, segNet 실패 사진은 건너뜀
 │   ├── anomaly.py          정찰 오염 찾기: 사진 한 장 안에서 주변 바닥(중앙값 배경)과 색이 다른 곳, 위치 오차와 무관
@@ -121,6 +122,7 @@ UOS_IR_2026/
 │   ├── test_viz.py         시각화 테스트 (색·방향·빗금·구역 표시, LiDAR 배경, 오버레이, 구역 사진, 디버그 출력)
 │   ├── test_e2e.py         합성 강의실 E2E: 기준 주행 → 정찰 → 오염 3개 검출·오탐 0·위치 오차 2 cm 이내
 │   ├── test_offline.py     오프라인 실행 테스트 (평가 짝짓기, 결과 웹, 스크립트 전체 흐름)
+│   ├── test_eval_align.py  평가 어긋남 확인 테스트 (몸체 앞면 6.4 cm, 회전·이동, 좌우 뒤집힘, 흩어진 오차)
 │   ├── test_anomaly.py     사진 안 오염 찾기 테스트 (종이·이음새·조명·제외, 위치 3 cm 어긋난 정찰에서 오탐 0)
 │   ├── test_segnet_patrol.py 단순 segNet 정찰 테스트 (픽셀 바닥 좌표, LiDAR 물체 제외, 위치 어긋난 정찰에서 오염 3개만)
 │   ├── test_seg_detect.py  segNet 방식 테스트 (색 기반 segNet 대역: 종이 hit, 가는 선 제거, 실패 사진 건너뜀, 위치 어긋난 정찰)
