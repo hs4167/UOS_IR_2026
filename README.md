@@ -194,11 +194,11 @@ conda activate test1001
 
 ### LiDAR 장착 각도 확인
 
-로봇 정면을 평평한 벽에 수직으로 두고(앞면 양 끝에서 벽까지 거리를 같게, 30~50 cm), robot.sh를 켠 상태에서:
+로봇의 한 면(앞·뒤·왼쪽·오른쪽)을 평평한 벽과 평행하게 두고(양 끝에서 벽까지 거리를 같게, 20~60 cm), robot.sh를 켠 상태에서:
 
 ```bash
 conda activate test1001
-./scripts/lidar_yaw_check.sh
+./scripts/lidar_yaw_check.sh --side back right      # 벽이 있는 쪽 (front, back, left, right)
 ```
 
 ### 실시간 모니터링 (젯슨 → 노트북 브라우저)
