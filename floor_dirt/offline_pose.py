@@ -141,3 +141,53 @@ def read_bag_sqlite(bag_dir, topics):
             con.close()
     msgs.sort(key=lambda m: m[0])
     return types, msgs
+
+
+def render_localization_check(map_yaml, frames, every=10, px_per_m=200, margin_m=0.3):
+    # type: (str, Sequence[Tuple[Tuple[float, float, float], Optional[np.ndarray]]], int, int, float) -> np.ndarray
+    """위치 계산 확인 그림 (BGR): LiDAR 지도 위에 이동 경로(하늘색) + every장마다 그 자리의 스캔(색은 시간순 파랑→빨강).
+
+    frames: [(지도 위치 (x, y, yaw), 로봇 기준 스캔 점 (N, 2) 또는 None)] 시간순.
+    스캔이 지도의 벽(검정)에 겹치면 그 시점 위치가 맞은 것, 벽에서 돌아가거나 밀려 있으면 그 시점에 어긋난 것.
+    """
+    from floor_dirt.projection import GridMeta, robot_to_map
+    from floor_dirt.viz import lidar_background
+    res = 1.0 / px_per_m
+    grid = GridMeta.from_lidar_map(map_yaml, res)
+    bg = lidar_background(map_yaml, grid)
+    img = cv2.cvtColor(bg, cv2.COLOR_GRAY2BGR)[::-1].copy()        # 위쪽 = +y
+    H = img.shape[0]
+
+    def px(xy):
+        xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
+        u = (xy[:, 0] - grid.origin_x) / res
+        v = H - 1 - (xy[:, 1] - grid.origin_y) / res
+        return np.round(np.stack([u, v], axis=1)).astype(np.int32)
+
+    if frames:
+        path = px([p[:2] for p, _ in frames])
+        cv2.polylines(img, [path.reshape(-1, 1, 2)], False, (230, 180, 60), 2, cv2.LINE_AA)
+        picks = list(range(0, len(frames), max(1, every)))
+        for k, i in enumerate(picks):
+            pose, scan = frames[i]
+            f = k / float(max(len(picks) - 1, 1))
+            color = (int(255 * (1 - f)), 60, int(255 * f))
+            if scan is not None and len(scan):
+                for u, v in px(robot_to_map(pose, scan)):
+                    if 0 <= u < img.shape[1] and 0 <= v < H:
+                        img[v, u] = color
+            c = tuple(px([pose[:2]])[0])
+            tip = tuple(px([(pose[0] + 0.12 * np.cos(pose[2]), pose[1] + 0.12 * np.sin(pose[2]))])[0])
+            cv2.arrowedLine(img, c, tip, color, 1, cv2.LINE_AA, tipLength=0.3)
+        cv2.circle(img, tuple(path[0]), 5, (0, 170, 0), -1)
+        cv2.circle(img, tuple(path[-1]), 5, (0, 0, 220), -1)
+    # 출발·지나간 곳 주변만 잘라 크게 보이게
+    if frames:
+        pts = px([p[:2] for p, _ in frames])
+        m = int(margin_m / res) + 40
+        x0, y0 = max(int(pts[:, 0].min()) - m, 0), max(int(pts[:, 1].min()) - m, 0)
+        x1, y1 = min(int(pts[:, 0].max()) + m, img.shape[1]), min(int(pts[:, 1].max()) + m, H)
+        img = img[y0:y1, x0:x1].copy()
+    cv2.putText(img, "path, scans every {} frames (blue=early, red=late), start green, end red".format(every),
+                (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (40, 40, 40), 1, cv2.LINE_AA)
+    return img

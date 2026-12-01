@@ -37,6 +37,7 @@ def main():
     ap.add_argument("--warmup", type=float, default=5.0, help="재생 전 slam_toolbox 준비 대기 [s]")
     ap.add_argument("--slop", type=float, default=0.05, help="사진·스캔 시각 차 허용 [s]")
     ap.add_argument("--note", default="")
+    ap.add_argument("--map", default=None, help="LiDAR 지도 yaml (확인 그림 raw/localization_check.png 용)")
     args = ap.parse_args()
 
     import rclpy
@@ -148,6 +149,19 @@ def main():
         f.write("stamp,x,y,yaw\n")
         for row in traj:
             f.write("{:.6f},{:.4f},{:.4f},{:.5f}\n".format(*row))
+    if args.map and stats["saved"]:
+        import cv2
+        from floor_dirt.dataset import FrameDataset
+        from floor_dirt.offline_pose import render_localization_check
+        ds = FrameDataset(args.run)
+        frames = []
+        for i in range(len(ds)):
+            fid, _stamp, pose = ds._rows[i]
+            sp = os.path.join(args.run, "scans", "{:06d}.npy".format(fid))
+            frames.append((pose, np.load(sp) if os.path.exists(sp) else None))
+        out_png = os.path.join(raw_dir(args.run), "localization_check.png")
+        cv2.imwrite(out_png, render_localization_check(args.map, frames, every=max(1, len(frames) // 25)))
+        print("[offline] 확인 그림: {} (스캔이 벽에 겹치면 위치 정상)".format(out_png), flush=True)
     print("[offline] 완료: 사진 {}장 중 {}장에 위치 (위치 없음 {}, 스캔 없음 {}) → {}".format(
         stats["images"], stats["saved"], stats["no_pose"], stats["no_scan"], args.run), flush=True)
     if stats["saved"] == 0:

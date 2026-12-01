@@ -224,6 +224,9 @@ conda activate test1001
 ./scripts/localize_offline.sh patrol_1 --map maps/classroom_box_7.yaml --speed 0.5
 ```
 
+**위치 계산 확인:** 재생 중 실시간 — 다른 터미널에서 `ROS_DOMAIN_ID=77 ./scripts/map_view.sh` (:8082). 끝난 뒤 — `data/patrol_1/raw/localization_check.png` (지도 위 경로 + 스캔, 스캔이 벽에 겹치면 정상)
+
+
 ### 실시간 모니터링 (젯슨 → 노트북 브라우저)
 
 **젯슨 터미널 1 (bringup):**

@@ -39,10 +39,11 @@ source "$SCRIPT_DIR/ros_conda_env.sh"
 [[ $ROS_ENV_OK -eq 1 ]] || exit 1
 export ROS_DOMAIN_ID=77      # 실제 로봇(7)과 섞이지 않게
 echo "[offline] slam_toolbox 위치 추정 (sim time, domain 77): $NOEXT"
+echo "[offline] 재생 중 실시간 확인: 다른 터미널에서  ROS_DOMAIN_ID=77 ./scripts/map_view.sh  → :8082"
 ros2 launch "$REPO/launch/slam_localization.launch.py" map:="$NOEXT" x:="$X" y:="$Y" yaw:="$YAW" use_sim_time:=true \
     > "$OUT/raw/slam_offline.log" 2>&1 &
 SLAM_PID=$!
 stop_slam() { kill -INT $SLAM_PID 2>/dev/null; wait $SLAM_PID 2>/dev/null; }
 trap stop_slam EXIT
-python "$REPO/ros_nodes/offline_localize.py" --run "$OUT" --speed "$SPEED"
+python "$REPO/ros_nodes/offline_localize.py" --run "$OUT" --speed "$SPEED" --map "$MAP"
 echo "[offline] slam_toolbox 로그: $OUT/raw/slam_offline.log"

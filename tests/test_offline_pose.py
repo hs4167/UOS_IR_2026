@@ -82,3 +82,34 @@ def test_read_bag_sqlite_without_rosbag2_py(tmp_path):
     import pytest
     with pytest.raises(FileNotFoundError):
         read_bag_sqlite(str(tmp_path), ("/scan",))
+
+
+def test_localization_check_image(tmp_path):
+    """맞는 위치면 스캔이 지도 벽(검정) 위에, 30° 틀리면 벽에서 벗어난다."""
+    import cv2
+
+    from floor_dirt.offline_pose import render_localization_check
+    from floor_dirt.projection import map_to_robot
+
+    res, w, h = 0.05, 40, 30                     # 2 m x 1.5 m 방, 원점 (-0.5, -0.5)
+    pgm = np.full((h, w), 254, np.uint8)
+    pgm[0, :] = pgm[-1, :] = 0
+    pgm[:, 0] = pgm[:, -1] = 0
+    cv2.imwrite(str(tmp_path / "m.pgm"), pgm)
+    (tmp_path / "m.yaml").write_text("image: m.pgm\nresolution: 0.05\norigin: [-0.5, -0.5, 0.0]\nnegate: 0\n"
+                                     "occupied_thresh: 0.65\nfree_thresh: 0.196\n")
+    x0, y0, x1, y1 = -0.5 + 0.025, -0.5 + 0.025, 1.5 - 0.025, 1.0 - 0.025   # 벽 칸 중심선
+    wall = np.array([[x, y0] for x in np.linspace(x0, x1, 60)] + [[x1, y] for y in np.linspace(y0, y1, 40)])
+    pose = (0.5, 0.2, 0.3)
+    scan = map_to_robot(pose, wall)
+
+    def on_wall(img_pose):
+        """벽(검정) 근처에 찍힌 스캔 점(파랑) 픽셀 수. 경로·화살표·출발점 표시는 두 경우 같다."""
+        img = render_localization_check(str(tmp_path / "m.yaml"), [(img_pose, scan)], every=1, margin_m=5.0)
+        blue = (img[..., 0].astype(int) > 200) & (img[..., 2].astype(int) < 60)
+        dark = cv2.dilate((img.max(axis=2) < 60).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+        return int((blue & dark).sum())
+
+    good = on_wall(pose)
+    bad = on_wall((pose[0], pose[1], pose[2] + math.radians(30)))
+    assert good >= 80 and bad < good * 0.4, (good, bad)
