@@ -37,7 +37,8 @@ UOS_IR_2026/
 ├── config/                 설정 파일
 │   └── params.yaml         모든 처리 파라미터 (ROI, 격자 해상도, 비교 임계값, 확률, 재방문, 디버그 출력)
 │   ├── camera_settings.yaml  웹캠 노출·초점·화이트밸런스 고정값 (기준·정찰 공통)
-│   ├── amcl.yaml           위치 추정(AMCL)·지도 서버 설정
+│   ├── amcl.yaml           위치 추정(AMCL, 예전 방식)·지도 서버 설정
+│   ├── slam_toolbox.yaml   SLAM·위치 추정 공통 slam_toolbox 설정 (스캔 매칭 5 cm·6°마다)
 │                           (보정 후 생성) camera_intrinsics.yaml, floor_homography.yaml
 ├── docs/                   문서
 │   └── 실험_기록.md        시도·결과·실패 원인 기록 (보고서 자료)
@@ -65,11 +66,12 @@ UOS_IR_2026/
 │   ├── occupancy.py        LiDAR 지도: OccupancyGrid → pgm/yaml 저장, 지도 뷰어 그림
 │   ├── tegralog.py         젯슨 자원 기록: 녹화·처리 중 tegrastats.log 저장, 메모리·CPU·GPU·온도 요약
 │   ├── drive_log.py        조종 명령 녹화·재생 데이터: 바뀐 명령만 저장, 직전 명령 유지, 경로 미리보기
-│   ├── diagnose.py         정찰 놓침 진단: 정답 칸이 ROI·제외·기준·비교·hit 단계 중 어디서 사라지는지
 │   └── revisit.py          재방문: 최단 방문 순서, 설 자리(벽 피하기), 진행 단계(이동→멈춤→촬영), 복원율 판정, 기준 갱신(백업)
 ├── launch/                 ROS 2 launch 파일
 │   ├── robot_lds02.launch.py  bringup (LDS-02 LiDAR용, 설치된 bringup이 LDS-01 드라이버만 띄워서 따로 만듦)
-│   └── localization.launch.py 위치 추정: 저장된 지도 + AMCL (RViz 없음)
+│   ├── localization.launch.py 위치 추정 (예전 방식): 저장된 지도 + AMCL (RViz 없음)
+│   ├── slam_mapping.launch.py SLAM: slam_toolbox + config/slam_toolbox.yaml
+│   └── slam_localization.launch.py 위치 추정 (기본): slam_toolbox localization 모드, 같은 설정
 ├── maps/                   지도
 │   └── reference/          기준 바닥 지도 저장 위치 (reference.npz + reference.yaml, 기준 주행 후 생성)
 │                           (SLAM 후 생성) classroom.pgm / classroom.yaml
@@ -91,9 +93,9 @@ UOS_IR_2026/
 │   ├── record.sh           주행 녹화 실행 (data/<run 이름>/)
 │   ├── camera_settings.py  웹캠 노출·초점 고정 적용·조정·저장
 │   ├── slam.sh             SLAM 지도 작성 (slam_toolbox)
-│   ├── save_map.sh         지도 저장 → maps/
+│   ├── save_map.sh         지도 저장 → maps/ (그림 + 위치 추정용 posegraph)
 │   ├── map_view.sh         지도 뷰어 실행
-│   ├── localize.sh         위치 추정 (지도 + AMCL, 시작 위치 지정)
+│   ├── localize.sh         위치 추정 (기본 slam_toolbox, --amcl 이면 AMCL, 시작 위치 지정)
 │   ├── set_pose.sh         위치 추정에 현재 위치 다시 알려주기
 │   ├── nav.sh              Nav2 실행 (지도 + 위치 추정 + 경로 주행, RViz 없음, 시작 위치 자동 알림)
 │   ├── revisit.sh          재방문 노드 실행
@@ -116,7 +118,6 @@ UOS_IR_2026/
 │   ├── test_e2e.py         합성 강의실 E2E: 기준 주행 → 정찰 → 오염 3개 검출·오탐 0·위치 오차 2 cm 이내
 │   ├── test_offline.py     오프라인 실행 테스트 (평가 짝짓기, 결과 웹, 스크립트 전체 흐름)
 │   ├── test_drive_log.py   주행 녹화·재생 테스트 (대기 시간 제거, 명령 유지, 경로 계산, 저장)
-│   ├── test_diagnose.py    놓침 진단 테스트 (합성 정찰: 정상 검출, 좌표 오류, segNet 제외, 기준 없음, 가까운 구역)
 │   ├── test_recording.py   녹화 준비 테스트 (C920 컨트롤 해석·적용 순서, 주기·짝짓기·대기열, 노드 문법)
 │   ├── test_tegralog.py    자원 기록 테스트 (젯슨 실제 출력 해석, 요약, 가짜 tegrastats, 웹 표시)
 │   ├── test_revisit.py     재방문 테스트 (순서 최적성, 설 자리, 복원율, 기준 갱신, 진행 단계, 노드 로직 모의 실행)
@@ -227,14 +228,15 @@ http://<젯슨IP>:8080
 ```bash
 ./scripts/slam.sh                          # 터미널 3 (conda 끔)
 conda activate test1001 && ./scripts/map_view.sh   # 터미널 4 → 브라우저 http://<젯슨IP>:8082
-conda activate test1001 && ./scripts/save_map.sh   # 다 그렸으면 (maps/classroom.*)
+conda activate test1001 && ./scripts/save_map.sh   # 다 그렸으면, slam.sh 켠 채로 (maps/classroom.pgm/yaml + .posegraph/.data)
 ```
 
 **위치 추정 (로봇을 SLAM 시작 자리·방향에 두고):**
 
 ```bash
-./scripts/localize.sh                      # conda 끔
+./scripts/localize.sh                      # conda 끔, slam_toolbox 위치 추정 (SLAM과 같은 스캔 매칭)
 ./scripts/localize.sh --x 1.2 --y -0.5 --yaw 90
+./scripts/localize.sh --map maps/test_classroom_box_4.yaml --amcl   # .posegraph 없는 예전 지도 (AMCL)
 ./scripts/set_pose.sh 0 0 0                # 위치가 어긋났을 때
 ```
 
@@ -348,13 +350,6 @@ python scripts/run_patrol.py --run data/<정찰 run> --map maps/classroom.yaml
 
 ```bash
 python scripts/evaluate.py --results results/<정찰 run> --truth data/<정찰 run>/truth.json
-```
-
-**놓친 오염 원인 진단 (정답마다 단계별 칸 수, 가장 잘 보인 프레임 그림 → results/<정찰 run>/diagnose/):**
-
-```bash
-python scripts/diagnose_patrol.py --run data/<정찰 run> --reference maps/reference --truth data/<정찰 run>/truth.json --results results/<정찰 run>
-python scripts/diagnose_patrol.py --run data/<정찰 run> --reference maps/reference --truth data/<정찰 run>/truth.json --results results/<정찰 run> --no-dnn
 ```
 
 **재방문 계획 → (청소 후 재방문 녹화) → 판정:**

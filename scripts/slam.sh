@@ -18,6 +18,10 @@ if ! ros2 pkg prefix slam_toolbox >/dev/null 2>&1; then
     echo "[slam.sh] slam_toolbox가 없습니다. ./scripts/slam.sh --cartographer 를 쓰세요"
     exit 1
 fi
-echo "[slam.sh] slam_toolbox 시작 (종료: Ctrl+C, 그 전에 save_map.sh로 저장)"
-# Foxy의 online_async_launch.py는 use_sim_time 기본값이 true라 실제 로봇에서는 반드시 false로
-exec ros2 launch slam_toolbox online_async_launch.py use_sim_time:=false
+if [[ "${1:-}" == "--official" ]]; then          # 공식 기본 설정 (스캔 매칭 간격 50 cm·29°)
+    # Foxy의 online_async_launch.py는 use_sim_time 기본값이 true라서 실제 로봇에서는 반드시 false로
+    exec ros2 launch slam_toolbox online_async_launch.py use_sim_time:=false
+fi
+REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
+echo "[slam.sh] slam_toolbox 시작: config/slam_toolbox.yaml (위치 추정과 같은 설정). 종료 전에 save_map.sh로 저장"
+exec ros2 launch "$REPO/launch/slam_mapping.launch.py"
