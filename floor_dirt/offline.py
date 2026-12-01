@@ -103,12 +103,12 @@ def run_patrol(run_dir, reference_dir, out_dir, params, H, maps=None, map_yaml=N
     method = str(params.get("detect", {}).get("method", "reference"))
     reference = FloorGrid.load(reference_dir) if (method == "reference" or (
         reference_dir and os.path.isfile(os.path.join(reference_dir, "reference.yaml")))) else None
-    if method == "anomaly" and map_yaml:
+    if method in ("anomaly", "segnet") and map_yaml:
         grid = GridMeta.from_lidar_map(map_yaml, float(params["grid"]["resolution"]))   # 기준 없이 지도로 격자
     elif reference is not None:
         grid = reference.grid
     else:
-        raise ValueError("anomaly 방식은 --map(LiDAR 지도 yaml)이 필요합니다")
+        raise ValueError("{} 방식은 --map(LiDAR 지도 yaml)이 필요합니다".format(method))
     os.makedirs(out_dir, exist_ok=True)
     background = lidar_background(map_yaml, grid) if map_yaml else None
     timer = StageTimer(PATROL_STAGES, os.path.join(out_dir, "timing.csv"))

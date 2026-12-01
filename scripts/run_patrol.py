@@ -25,8 +25,8 @@ def main():
     ap.add_argument("--run", required=True, help="정찰 주행 프레임 데이터셋 폴더")
     ap.add_argument("--reference", default=None,
                     help="기준 폴더 (detect.method: reference일 때만 필요, 기본 maps/reference)")
-    ap.add_argument("--method", choices=["anomaly", "reference"], default=None,
-                    help="오염 찾기 방식 (기본 params detect.method). anomaly = 사진 안에서 주변과 다른 곳, reference = 기준과 비교")
+    ap.add_argument("--method", choices=["segnet", "anomaly", "reference"], default=None,
+                    help="오염 찾기 방식 (기본 params detect.method). segnet = segNet 바닥 아님, anomaly = 주변과 색이 다른 곳, reference = 기준과 비교")
     ap.add_argument("--map", default=None, help="LiDAR 지도 yaml (결과 지도 배경, 선택)")
     ap.add_argument("--out", default=None, help="결과 폴더 (기본 results/<run 이름>)")
     ap.add_argument("--calib-dir", default=os.path.join(REPO_ROOT, "config"))
@@ -43,8 +43,10 @@ def main():
         params["detect"] = dict(params.get("detect", {}), method=args.method)
     method = params.get("detect", {}).get("method", "reference")
     reference = args.reference or (os.path.join(REPO_ROOT, "maps", "reference") if method == "reference" else None)
-    if method == "anomaly" and not args.map:
-        raise SystemExit("anomaly 방식은 --map (LiDAR 지도 yaml)이 필요합니다: 결과를 그 지도 좌표에 올립니다")
+    if method in ("anomaly", "segnet") and not args.map:
+        raise SystemExit("{} 방식은 --map (LiDAR 지도 yaml)이 필요합니다: 결과를 그 지도 좌표에 올립니다".format(method))
+    if method == "segnet" and not params["exclusion"].get("use_segnet"):
+        raise SystemExit("segnet 방식은 segNet이 필요합니다 (--no-dnn을 빼거나 --method anomaly)")
     print("[patrol] 오염 찾기 방식: {}".format(method))
     H, maps = load_camera(os.path.join(args.calib_dir, "camera_intrinsics.yaml"),
                           os.path.join(args.calib_dir, "floor_homography.yaml"))

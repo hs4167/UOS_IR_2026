@@ -25,12 +25,15 @@ reference:                # [2] 기준 바닥 격자
   coverage_warn: 0.9      # 바닥 칸 중 기준 있는 비율이 이보다 낮으면 재주행 권고
 
 detect:                   # [3] 정찰 오염 찾기 방식 (2026-12-01 변경)
-  method: anomaly         # anomaly: 정찰 사진 한 장 안에서 주변 바닥과 다른 곳 (기준 불필요, 위치 오차와 무관)
+  method: segnet          # segnet: segNet이 '바닥 아님'으로 본 바닥 위 영역 (LiDAR·detectNet 물체 제외 후, 젯슨 전용)
+                          # anomaly: 정찰 사진 한 장 안에서 주변 바닥과 색이 다른 곳 (기준 불필요)
                           # reference: 기준 주행 바닥과 비교 (예전 방식, 아래 compare 설정 사용)
+                          # 세 방식 모두 결과는 지도 위치에 맞춰 누적한다 (anomaly·segnet은 위치 오차가 판단에 영향 없음)
+  segnet_max_frac: 0.5    # segnet: ROI의 이 비율 이상이 '바닥 아님'이면 그 사진은 판단 안 함 (segNet 실패로 봄)
   background_kernel: 21   # [칸=cm] 배경(주변 바닥) 중앙값 창. 찾을 오염보다 2배 이상 크게
   k: 4.0                  # 임계값 = max(중앙값 + k * 바닥 잡음(MAD), min_thr)
   min_thr: 12.0           # 최소 임계값 (OpenCV 8비트 Lab 거리)
-  open_cells: 2           # 이 칸 수보다 가는 선(타일 이음새)·점 잡음 제거
+  open_cells: 2           # 이 칸 수보다 가는 선(타일 이음새)·점 잡음 제거 (anomaly·segnet)
 
 compare:
   method: delta_e         # sad_gray(기준선, 밝기만) | delta_e(밝기+색) | chroma_diff(색만)

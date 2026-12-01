@@ -7,7 +7,7 @@
 사용 예 (젯슨, conda test1001)
   python scripts/inspect_frames.py --run data/patrol_1 --map maps/classroom.yaml                  # 고르게 20장
   python scripts/inspect_frames.py --run data/patrol_1 --map maps/classroom.yaml --frames 0 50 120
-  python scripts/inspect_frames.py --run data/patrol_1 --map maps/classroom.yaml --no-dnn          # segNet·detectNet 끄고 비교
+  python scripts/inspect_frames.py --run data/patrol_1 --map maps/classroom.yaml --method anomaly --no-dnn   # segNet 없이
   python -m http.server 8001 --directory results/patrol_1/inspect                                   # 브라우저 :8001
 """
 
@@ -57,7 +57,7 @@ def main():
     ap.add_argument("--map", required=True, help="LiDAR 지도 yaml (격자)")
     ap.add_argument("--frames", type=int, nargs="*", default=None, help="볼 frame 번호들 (없으면 고르게 --count장)")
     ap.add_argument("--count", type=int, default=20)
-    ap.add_argument("--method", choices=["anomaly", "reference"], default=None, help="판단 방식 (기본 params)")
+    ap.add_argument("--method", choices=["segnet", "anomaly", "reference"], default=None, help="판단 방식 (기본 params)")
     ap.add_argument("--reference", default=None, help="기준 폴더 (--method reference일 때)")
     ap.add_argument("--calib-dir", default=os.path.join(REPO_ROOT, "config"))
     ap.add_argument("--no-dnn", action="store_true", help="segNet·detectNet 끄기")
@@ -67,6 +67,8 @@ def main():
     params = prepare_params(load_params(), args.no_dnn)
     if args.method:
         params["detect"] = dict(params.get("detect", {}), method=args.method)
+    if params["detect"]["method"] == "segnet" and not params["exclusion"].get("use_segnet"):
+        raise SystemExit("segnet 방식은 segNet이 필요합니다 (--no-dnn을 빼거나 --method anomaly)")
     reference = FloorGrid.load(args.reference) if args.reference else None
     if params["detect"]["method"] == "reference" and reference is None:
         raise SystemExit("--method reference에는 --reference가 필요합니다")

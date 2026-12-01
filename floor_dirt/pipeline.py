@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from floor_dirt.anomaly import detect_window
+from floor_dirt.seg_detect import segnet_window
 from floor_dirt.compare import CompareResult, compare_warp
 from floor_dirt.dataset import Frame
 from floor_dirt.debug_stream import DebugOutput
@@ -36,6 +37,7 @@ class Prepared(NamedTuple):
     keep: Optional[np.ndarray]        # 창 칸 중 비교·누적에 쓸 칸 (valid 미포함)
     image_exclude: np.ndarray         # 이미지 제외 마스크 (디버그용)
     detections: List[Detection]
+    notfloor: Optional[np.ndarray] = None   # segnet 방식: segNet '바닥 아님' (제외가 아니라 오염 후보로 씀)
 
 
 class PatrolStep(NamedTuple):
@@ -47,8 +49,9 @@ class PatrolStep(NamedTuple):
 
 
 class _FrameProcessor:
-    def __init__(self, params, grid, H, stages, undistort_maps=None, excluder=None, timer=None, debug=None):
-        # type: (dict, GridMeta, np.ndarray, List[str], Optional[tuple], Optional[Callable], Optional[StageTimer], Optional[DebugOutput]) -> None
+    def __init__(self, params, grid, H, stages, undistort_maps=None, excluder=None, timer=None, debug=None,
+                 segnet_as_detector=False):
+        # type: (dict, GridMeta, np.ndarray, List[str], Optional[tuple], Optional[Callable], Optional[StageTimer], Optional[DebugOutput], bool) -> None
         self.params = params
         self.grid = grid
         self.H = np.asarray(H, dtype=np.float64)
@@ -62,14 +65,24 @@ class _FrameProcessor:
         self.timer = timer if timer is not None else StageTimer(stages)
         self.debug = debug if debug is not None else DebugOutput({"output": "none"})
         self.n_frames = 0
+        self.segnet_as_detector = bool(segnet_as_detector)
 
     def _prepare(self, frame):
         # type: (Frame) -> Prepared
         t = self.timer
         with t.stage("undistort"):
             img = undistort(frame.image, self.maps) if self.maps is not None else frame.image
+        notfloor = None
         with t.stage("exclude_image"):
-            ex, dets = self.excluder(img)
+            if self.segnet_as_detector:
+                # segNet '바닥 아님'은 제외하지 않고 오염 후보로 따로 둔다. 몸체·detectNet만 제외
+                parts = self.excluder.parts(img)
+                ex = parts["body"].copy()
+                if parts["detectnet"] is not None:
+                    ex |= parts["detectnet"]
+                dets, notfloor = parts["dets"], parts["segnet"]
+            else:
+                ex, dets = self.excluder(img)
         with t.stage("warp"):
             w = warp_to_grid(img, self.H, frame.pose, self.grid, self.roi, supersample=self.supersample)
         keep = None
@@ -78,7 +91,7 @@ class _FrameProcessor:
                 keep = window_keep_mask(w, image_exclude=ex, lidar_points=frame.scan, pose=frame.pose,
                                         grid=self.grid, lidar_radius=self.lidar_radius,
                                         lidar_shadow=self.lidar_shadow, lidar_origin=self.lidar_origin)
-        return Prepared(img, w, keep, ex, dets)
+        return Prepared(img, w, keep, ex, dets, notfloor)
 
     def _debug(self, frame_id, prep, hit=None, lines=()):
         if not self.debug.wants():
@@ -133,14 +146,16 @@ class Patroller(_FrameProcessor):
         """params detect.method: anomaly = 사진 한 장 안에서 주변과 다른 곳 (기준 불필요, grid 필요)
                                  reference = 기준 바닥과 비교 (예전 방식)."""
         self.method = str(params.get("detect", {}).get("method", "reference"))
-        if self.method not in ("anomaly", "reference"):
-            raise ValueError("detect.method는 anomaly 또는 reference: {}".format(self.method))
+        if self.method not in ("anomaly", "reference", "segnet"):
+            raise ValueError("detect.method는 anomaly, segnet, reference 중 하나: {}".format(self.method))
         if self.method == "reference" and reference is None:
             raise ValueError("detect.method: reference에는 기준(maps/reference)이 필요합니다")
         g = grid if grid is not None else (reference.grid if reference is not None else None)
         if g is None:
             raise ValueError("격자 정의가 없습니다 (anomaly 방식은 LiDAR 지도 yaml로 격자를 만듭니다)")
-        super().__init__(params, g, H, PATROL_STAGES, **kw)
+        super().__init__(params, g, H, PATROL_STAGES, segnet_as_detector=(self.method == "segnet"), **kw)
+        if self.method == "segnet" and getattr(self.excluder, "segnet", None) is None:
+            raise ValueError("detect.method: segnet에는 segNet이 켜져 있어야 합니다 (exclusion.use_segnet: true, --no-dnn 없이)")
         self.reference = reference
         self.dirt_map = DirtMap(g, params["dirt_map"])
         self.path = []  # type: List[tuple]
@@ -154,6 +169,8 @@ class Patroller(_FrameProcessor):
             with self.timer.stage("compare"):
                 if self.method == "anomaly":
                     cmp = detect_window(prep.warp, self.params["detect"], mask=prep.keep)
+                elif self.method == "segnet":
+                    cmp = segnet_window(prep.warp, prep.notfloor, self.params["detect"], mask=prep.keep)
                 else:
                     cmp = compare_warp(prep.warp, self.reference, self.params["compare"], mask=prep.keep)
             with self.timer.stage("update"):
@@ -161,8 +178,8 @@ class Patroller(_FrameProcessor):
             self.offsets.append(cmp.offset)
         lines = []
         if cmp is not None:
-            lines = (["thr {:.1f}".format(float(cmp.thr.max()))] if self.method == "anomaly"
-                     else ["light offset {:+.1f}".format(cmp.offset)]) + ["hit {}".format(int(cmp.hit.sum()))]
+            lines = (["light offset {:+.1f}".format(cmp.offset)] if self.method == "reference"
+                     else ["method {}".format(self.method)]) + ["hit {}".format(int(cmp.hit.sum()))]
         self._debug(frame.frame_id, prep, hit=None if cmp is None else cmp.hit, lines=lines)
         self.path.append(tuple(frame.pose))
         self.n_frames += 1

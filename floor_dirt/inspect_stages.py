@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from floor_dirt.anomaly import detect_window
+from floor_dirt.seg_detect import segnet_window
 from floor_dirt.compare import compare_warp
 from floor_dirt.dataset import Frame
 from floor_dirt.masks import window_keep_mask
@@ -94,8 +95,8 @@ def inspect_frame(frame, params, H, grid, excluder, maps=None, reference=None):
         _tint(p2, ~parts["segnet"], (0, 200, 0), 0.25)
         _tint(p2, parts["segnet"], (0, 0, 230), 0.45)
         _roi(p2, H, roi)
-        _label(p2, ["2 segNet: floor green / not-floor red", "not-floor {:.0f}% of image".format(
-            _pct(parts["segnet"].sum(), parts["segnet"].size))])
+        _label(p2, ["2 segNet: floor green / not-floor red" + (" (= dirt candidates)" if method == "segnet" else ""),
+                    "not-floor {:.0f}% of image".format(_pct(parts["segnet"].sum(), parts["segnet"].size))])
     if parts["body"].any():
         _tint(p2, parts["body"], (80, 80, 80), 0.6)
 
@@ -113,8 +114,10 @@ def inspect_frame(frame, params, H, grid, excluder, maps=None, reference=None):
         _label(p3, ["3 detectNet: {} boxes".format(len(parts["dets"]))])
     stats["detections"] = [d.name for d in parts["dets"]]
 
+    # segnet 방식은 segNet '바닥 아님'을 제외하지 않고 오염 후보로 쓴다 (pipeline과 같게)
+    seg_as_det = method == "segnet"
     ex = parts["body"].copy()
-    for k in ("segnet", "detectnet"):
+    for k in (("detectnet",) if seg_as_det else ("segnet", "detectnet")):
         if parts[k] is not None:
             ex |= parts[k]
 
@@ -161,7 +164,20 @@ def inspect_frame(frame, params, H, grid, excluder, maps=None, reference=None):
         n_roi, _pct(n_img_ex, n_roi), _pct(n_lid_ex, n_roi), _pct(n_used, n_roi))])
 
     # ⑥ 판단
-    if method == "anomaly" or reference is None:
+    if seg_as_det:
+        if parts["segnet"] is None:
+            p6 = _label(np.full((PANEL_H, PANEL_W, 3), 30, np.uint8), ["6 decision: segnet method but segNet OFF"],
+                        (160, 160, 160))
+            stats.update({"roi_cells": n_roi, "image_excluded_pct": round(_pct(n_img_ex, n_roi), 1),
+                          "lidar_excluded_pct": round(_pct(n_lid_ex, n_roi), 1), "used_pct": round(_pct(n_used, n_roi), 1)})
+            return _compose([p1, p2, p3, p4, p5, p6]), stats
+        cmp = segnet_window(w, parts["segnet"], params["detect"], mask=keep)
+        thr = 0.5
+        nf = int((cmp.diff > 0).sum())
+        how = "segnet not-floor ({} cells{})".format(
+            nf, ", frame skipped: > {:.0f}% not-floor".format(100 * float(params["detect"].get("segnet_max_frac", 0.5)))
+            if not cmp.observed.any() else "")
+    elif method == "anomaly" or reference is None:
         cmp = detect_window(w, params["detect"], mask=keep)
         thr = float(cmp.thr.max()) if cmp.observed.any() else 0.0
         how = "anomaly (vs local median bg {}cm)".format(int(params["detect"]["background_kernel"]))
