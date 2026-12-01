@@ -64,6 +64,8 @@ UOS_IR_2026/
 │   ├── recording.py        녹화 로직: 저장 주기, 사진·스캔 시각 짝짓기, TF 대기열
 │   ├── occupancy.py        LiDAR 지도: OccupancyGrid → pgm/yaml 저장, 지도 뷰어 그림
 │   ├── tegralog.py         젯슨 자원 기록: 녹화·처리 중 tegrastats.log 저장, 메모리·CPU·GPU·온도 요약
+│   ├── drive_log.py        조종 명령 녹화·재생 데이터: 바뀐 명령만 저장, 직전 명령 유지, 경로 미리보기
+│   ├── diagnose.py         정찰 놓침 진단: 정답 칸이 ROI·제외·기준·비교·hit 단계 중 어디서 사라지는지
 │   └── revisit.py          재방문: 최단 방문 순서, 설 자리(벽 피하기), 진행 단계(이동→멈춤→촬영), 복원율 판정, 기준 갱신(백업)
 ├── launch/                 ROS 2 launch 파일
 │   ├── robot_lds02.launch.py  bringup (LDS-02 LiDAR용, 설치된 bringup이 LDS-01 드라이버만 띄워서 따로 만듦)
@@ -76,6 +78,8 @@ UOS_IR_2026/
 │   ├── dataset_recorder.py 주행 녹화: 사진 + 찍은 순간의 위치(TF) + LiDAR → data/<run>/
 │   ├── map_viewer.py       지도 뷰어 (RViz 대신): 지도 + 로봇 + LiDAR → 브라우저 :8082
 │   ├── map_saver.py        /map → maps/<이름>.pgm/yaml (기존 지도 백업)
+│   ├── drive_recorder.py   teleop /cmd_vel → routes/<이름>.csv
+│   ├── drive_player.py     routes/<이름>.csv → /cmd_vel (teleop 켜져 있으면 거부, Ctrl+C 즉시 정지)
 │   └── revisit_node.py     재방문: 설 자리로 Nav2 이동 → 멈춤 → 촬영 → 복원율 판정 → revisit.json
 ├── scripts/                실행 스크립트
 │   ├── robot.sh            환경 설정 + TurtleBot3 bringup (LDS-02 기본, source 하면 환경 설정만)
@@ -111,6 +115,8 @@ UOS_IR_2026/
 │   ├── test_viz.py         시각화 테스트 (색·방향·빗금·구역 표시, LiDAR 배경, 오버레이, 구역 사진, 디버그 출력)
 │   ├── test_e2e.py         합성 강의실 E2E: 기준 주행 → 정찰 → 오염 3개 검출·오탐 0·위치 오차 2 cm 이내
 │   ├── test_offline.py     오프라인 실행 테스트 (평가 짝짓기, 결과 웹, 스크립트 전체 흐름)
+│   ├── test_drive_log.py   주행 녹화·재생 테스트 (대기 시간 제거, 명령 유지, 경로 계산, 저장)
+│   ├── test_diagnose.py    놓침 진단 테스트 (합성 정찰: 정상 검출, 좌표 오류, segNet 제외, 기준 없음, 가까운 구역)
 │   ├── test_recording.py   녹화 준비 테스트 (C920 컨트롤 해석·적용 순서, 주기·짝짓기·대기열, 노드 문법)
 │   ├── test_tegralog.py    자원 기록 테스트 (젯슨 실제 출력 해석, 요약, 가짜 tegrastats, 웹 표시)
 │   ├── test_revisit.py     재방문 테스트 (순서 최적성, 설 자리, 복원율, 기준 갱신, 진행 단계, 노드 로직 모의 실행)
@@ -156,6 +162,24 @@ conda를 끈 상태에서 저장소 폴더로 이동한 뒤 실행합니다.
 | 2 | `./scripts/teleop.sh` | 키보드 주행 |
 | 3 | `./scripts/odom_monitor.sh` | 오도메트리 확인 |
 | 4 | `conda activate test1001` → `./scripts/monitor.sh` | 실시간 모니터 |
+
+### 주행 녹화·재생 (SLAM·기준 주행·정찰을 같은 경로로)
+
+teleop 키 입력(`/cmd_vel`)을 녹화해 두고 그대로 재생합니다. 매번 **같은 출발 위치·방향**에 로봇을 두고 시작합니다.
+
+**녹화 (teleop.sh로 주행하는 동안, 끝나면 멈춘 뒤 Ctrl+C → routes/<이름>.csv, .png 미리보기):**
+
+```bash
+conda activate test1001
+./scripts/drive_record.sh box_lanes
+```
+
+**재생 (teleop.sh는 끄고, 3초 뒤 출발, 멈춤 Ctrl+C):**
+
+```bash
+conda activate test1001
+./scripts/drive_play.sh box_lanes
+```
 
 ### 실시간 모니터링 (젯슨 → 노트북 브라우저)
 
@@ -324,6 +348,13 @@ python scripts/run_patrol.py --run data/<정찰 run> --map maps/classroom.yaml
 
 ```bash
 python scripts/evaluate.py --results results/<정찰 run> --truth data/<정찰 run>/truth.json
+```
+
+**놓친 오염 원인 진단 (정답마다 단계별 칸 수, 가장 잘 보인 프레임 그림 → results/<정찰 run>/diagnose/):**
+
+```bash
+python scripts/diagnose_patrol.py --run data/<정찰 run> --reference maps/reference --truth data/<정찰 run>/truth.json --results results/<정찰 run>
+python scripts/diagnose_patrol.py --run data/<정찰 run> --reference maps/reference --truth data/<정찰 run>/truth.json --results results/<정찰 run> --no-dnn
 ```
 
 **재방문 계획 → (청소 후 재방문 녹화) → 판정:**
