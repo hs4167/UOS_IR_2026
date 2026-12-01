@@ -179,3 +179,25 @@ def apply_config(config_path, device=None, log=print):
         log("[camera] 경고: {}".format(w))
     log("[camera] 고정값 적용: {}".format(describe(read_controls(dev))))
     return True
+
+
+def open_webcam(cfg, apply_settings=True):
+    """config/camera_settings.yaml 내용(cfg)대로 웹캠을 열고 고정값을 적용. (cap, device, 경고 목록).
+
+    장치를 연 뒤에 적용한다 (여는 순간 드라이버가 일부 값을 되돌리는 경우가 있음).
+    다른 프로그램(camera.sh, monitor.sh)이 웹캠을 쓰고 있으면 열 수 없다.
+    """
+    import cv2
+    device = cfg.get("device", "/dev/video0")
+    cap = cv2.VideoCapture(device, cv2.CAP_V4L2)
+    if not cap.isOpened():
+        raise RuntimeError("카메라를 열 수 없습니다: {} (camera.sh·monitor.sh가 웹캠을 쓰는 중인지 확인)".format(device))
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*cfg.get("fourcc", "YUYV")))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(cfg.get("width", 640)))
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(cfg.get("height", 480)))
+    cap.set(cv2.CAP_PROP_FPS, int(cfg.get("fps", 30)))
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    warnings = []
+    if apply_settings:
+        _, warnings = apply(device, cfg.get("controls") or {})
+    return cap, device, warnings

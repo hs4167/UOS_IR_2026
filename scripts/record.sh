@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 주행 녹화 → data/<run 이름>/ (사진 + 찍은 순간의 위치 + LiDAR). 끝나면 Ctrl+C.
 #
-# 사용법 (젯슨, conda activate test1001 상태. bringup·카메라 노드가 켜져 있어야 함):
+# 사용법 (젯슨, conda activate test1001 상태. bringup이 켜져 있어야 함. 웹캠은 직접 읽으므로 camera.sh·monitor.sh는 끔):
 #   ./scripts/record.sh 2026-11-25_ref --note "형광등 전부, 블라인드 닫음"     지도 위치(map) 기준
 #   ./scripts/record.sh test_odom --frame odom                               지도 없이 시험 녹화
 #   ./scripts/record.sh <run> --help                                         옵션 전체

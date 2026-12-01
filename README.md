@@ -275,29 +275,16 @@ python scripts/camera_settings.py --exposure 250 --focus 30 --save
 ./scripts/robot.sh
 ```
 
-**터미널 2 (카메라 노드):**
-
-```bash
-conda activate test1001
-./scripts/camera.sh
-```
-
-**터미널 3 (모니터, 선택):**
-
-```bash
-conda activate test1001
-./scripts/monitor.sh --topic /image_raw
-```
-
-**터미널 4 (녹화, 끝나면 Ctrl+C):**
+**터미널 2 (녹화, 웹캠을 직접 읽음 — camera.sh·monitor.sh는 끔, 끝나면 Ctrl+C):**
 
 ```bash
 conda activate test1001
 ./scripts/record.sh test_odom --frame odom                     # 지도 없이 시험
 ./scripts/record.sh 2026-11-25_ref --note "형광등 전부"          # 지도 + 위치 추정 켠 상태
+./scripts/record.sh 2026-11-25_ref --camera topic              # 예전 방식: camera.sh의 /image_raw 구독
 ```
 
-**터미널 5 (키보드 주행, conda 끔):**
+**터미널 3 (키보드 주행, conda 끔):**
 
 ```bash
 ./scripts/teleop.sh

@@ -139,3 +139,48 @@ def test_apply_config_skips_without_v4l2(tmp_path, monkeypatch):
     msgs.clear()
     assert cs.apply_config(os.path.join(REPO_ROOT, "config", "camera_settings.yaml"), log=msgs.append) is False
     assert "실패" in msgs[0]
+
+
+def test_direct_grabber_decodes_only_saved_frames():
+    """웹캠 직접 읽기: 30 fps로 grab하되 5 Hz로 통과한 프레임만 retrieve(디코딩)해 넘긴다."""
+    import numpy as np
+
+    from floor_dirt.recording import DirectGrabber, RateGate
+
+    class FakeCap:
+        def __init__(self):
+            self.n_grab = self.n_retrieve = 0
+
+        def grab(self):
+            self.n_grab += 1
+            return True
+
+        def retrieve(self):
+            self.n_retrieve += 1
+            return True, np.zeros((4, 4, 3), np.uint8)
+
+    t = {"now": 0.0}
+
+    def clock():
+        t["now"] += 1.0 / 30
+        return t["now"], ("ros", t["now"])
+
+    got = []
+    cap = FakeCap()
+    g = DirectGrabber(cap, clock, RateGate(5.0), lambda s, r, img: got.append((s, r)))
+    for _ in range(60):                      # 2초 분량
+        g.poll()
+    assert cap.n_grab == 60 and g.grabbed == 60
+    assert 9 <= cap.n_retrieve <= 11 and len(got) == cap.n_retrieve      # 약 5장/초만 디코딩
+    assert got[0][1] == ("ros", got[0][0])                                # 같은 순간의 ROS 시각을 함께 넘김
+
+
+def test_direct_grabber_grab_failure():
+    from floor_dirt.recording import DirectGrabber, RateGate
+
+    class Dead:
+        def grab(self):
+            return False
+
+    g = DirectGrabber(Dead(), lambda: (0.0, None), RateGate(5.0), lambda *a: None)
+    assert g.poll() is False and g.failed == 1

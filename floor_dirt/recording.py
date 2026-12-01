@@ -94,3 +94,41 @@ class PendingFrames:
                 keep.append(p)
         self.items = keep
         return out
+
+
+class DirectGrabber:
+    """웹캠을 ROS 없이 직접 읽어 녹화에 넘긴다 (camera_node → /image_raw 경로의 부하 제거, 2026-12-01).
+
+    매 프레임 grab()만 하고(디코딩 없음, 버퍼를 비워 최신 프레임 유지), RateGate를 통과한 프레임만 retrieve()로
+    디코딩해 on_frame(stamp_sec, ros_time, bgr)로 넘긴다. 시각은 grab 직후 clock()으로 찍는다
+    (camera_node가 /image_raw에 찍던 시각과 같은 방식 → 그 시각의 TF로 위치를 붙임).
+
+    cap: cv2.VideoCapture 같은 grab()/retrieve()를 가진 객체, clock(): (초, ROS 시각 객체)를 돌려주는 함수.
+    """
+
+    def __init__(self, cap, clock, gate, on_frame):
+        self.cap = cap
+        self.clock = clock
+        self.gate = gate
+        self.on_frame = on_frame
+        self.grabbed = 0
+        self.decoded = 0
+        self.failed = 0
+
+    def poll(self):
+        # type: () -> bool
+        """한 프레임 처리. grab 실패면 False."""
+        if not self.cap.grab():
+            self.failed += 1
+            return False
+        t, ros_t = self.clock()
+        self.grabbed += 1
+        if not self.gate.accept(t):
+            return True
+        ok, frame = self.cap.retrieve()
+        if not ok or frame is None:
+            self.failed += 1
+            return False
+        self.decoded += 1
+        self.on_frame(t, ros_t, frame)
+        return True
