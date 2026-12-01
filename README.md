@@ -66,6 +66,7 @@ UOS_IR_2026/
 │   ├── occupancy.py        LiDAR 지도: OccupancyGrid → pgm/yaml 저장, 지도 뷰어 그림
 │   ├── tegralog.py         젯슨 자원 기록: 녹화·처리 중 tegrastats.log 저장, 메모리·CPU·GPU·온도 요약
 │   ├── anomaly.py          정찰 오염 찾기 (기본): 사진 한 장 안에서 주변 바닥(중앙값 배경)과 다른 곳, 위치 오차와 무관
+│   ├── inspect_stages.py   처리 단계 확인 그림: 원본·segNet·detectNet·LiDAR 제외·격자·판단 6칸 + 단계별 숫자
 │   ├── drive_log.py        조종 명령 녹화·재생 데이터: 바뀐 명령만 저장, 직전 명령 유지, 경로 미리보기
 │   └── revisit.py          재방문: 최단 방문 순서, 설 자리(벽 피하기), 진행 단계(이동→멈춤→촬영), 복원율 판정, 기준 갱신(백업)
 ├── launch/                 ROS 2 launch 파일
@@ -119,6 +120,7 @@ UOS_IR_2026/
 │   ├── test_e2e.py         합성 강의실 E2E: 기준 주행 → 정찰 → 오염 3개 검출·오탐 0·위치 오차 2 cm 이내
 │   ├── test_offline.py     오프라인 실행 테스트 (평가 짝짓기, 결과 웹, 스크립트 전체 흐름)
 │   ├── test_anomaly.py     사진 안 오염 찾기 테스트 (종이·이음새·조명·제외, 위치 3 cm 어긋난 정찰에서 오탐 0)
+│   ├── test_inspect_stages.py 단계 확인 그림 테스트 (종이 hit, LiDAR·detectNet 제외 수치, 스크립트 출력)
 │   ├── test_drive_log.py   주행 녹화·재생 테스트 (대기 시간 제거, 명령 유지, 경로 계산, 저장)
 │   ├── test_recording.py   녹화 준비 테스트 (C920 컨트롤 해석·적용 순서, 주기·짝짓기·대기열, 노드 문법)
 │   ├── test_tegralog.py    자원 기록 테스트 (젯슨 실제 출력 해석, 요약, 가짜 tegrastats, 웹 표시)
@@ -347,6 +349,15 @@ python scripts/run_reference.py --run data/<기준 run> --map maps/classroom.yam
 ```bash
 python scripts/run_patrol.py --run data/<정찰 run> --map maps/classroom.yaml        # 사진 안에서 주변과 다른 곳 (기본, 기준 불필요)
 python scripts/run_patrol.py --run data/<정찰 run> --map maps/classroom.yaml --method reference --reference maps/reference   # 기준과 비교 (예전)
+```
+
+**처리 단계 확인 (프레임별 6칸 그림: 원본+ROI → segNet → detectNet → LiDAR 제외 → 위에서 본 격자 → 판단):**
+
+```bash
+python scripts/inspect_frames.py --run data/<정찰 run> --map maps/classroom.yaml                  # 고르게 20장
+python scripts/inspect_frames.py --run data/<정찰 run> --map maps/classroom.yaml --frames 0 50 120
+python scripts/inspect_frames.py --run data/<정찰 run> --map maps/classroom.yaml --no-dnn          # segNet·detectNet 끄고 비교
+python -m http.server 8001 --directory results/<정찰 run>/inspect                                   # 브라우저 :8001
 ```
 
 **정답과 비교:**

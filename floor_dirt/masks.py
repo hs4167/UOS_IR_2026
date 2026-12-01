@@ -241,13 +241,24 @@ class ImageExcluder:
         self.segnet = segnet
         self.detectnet = detectnet
 
+    def parts(self, bgr):
+        # type: (np.ndarray) -> dict
+        """제외 마스크를 출처별로 (단계 확인용). 꺼진 단계는 None.
+
+        body: 로봇 몸체 다각형, segnet: segNet이 '바닥 아님'으로 본 픽셀, detectnet: detectNet 상자, dets: 검출 목록.
+        """
+        out = {"body": polygon_mask(bgr.shape, self.body_polygon), "segnet": None, "detectnet": None, "dets": []}
+        if self.segnet is not None:
+            out["segnet"] = ~self.segnet.floor_mask(bgr)
+        if self.detectnet is not None:
+            out["detectnet"], out["dets"] = self.detectnet.exclude_mask(bgr)
+        return out
+
     def __call__(self, bgr):
         # type: (np.ndarray) -> Tuple[np.ndarray, List[Detection]]
-        ex = polygon_mask(bgr.shape, self.body_polygon)
-        dets = []  # type: List[Detection]
-        if self.segnet is not None:
-            ex |= ~self.segnet.floor_mask(bgr)
-        if self.detectnet is not None:
-            box_ex, dets = self.detectnet.exclude_mask(bgr)
-            ex |= box_ex
-        return ex, dets
+        p = self.parts(bgr)
+        ex = p["body"].copy()
+        for k in ("segnet", "detectnet"):
+            if p[k] is not None:
+                ex |= p[k]
+        return ex, p["dets"]

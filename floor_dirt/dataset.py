@@ -86,6 +86,10 @@ class FrameDataset:
     def __len__(self) -> int:
         return len(self._rows)
 
+    def index_of_frames(self) -> Dict[int, int]:
+        """frame_id → 순서 번호 (사진을 읽지 않고 frame 번호로 찾기)."""
+        return {fid: i for i, (fid, _, _) in enumerate(self._rows)}
+
     def __getitem__(self, idx: int) -> Frame:
         frame_id, stamp, pose = self._rows[idx]
         name = _frame_name(frame_id)
