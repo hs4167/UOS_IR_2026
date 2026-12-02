@@ -93,13 +93,14 @@ def test_resample_keeps_invalid_and_gaps():
     assert np.isinf(resample_scan(np.zeros(0), 0.0, inc, 240)[0]).all()
 
 
-def test_calibrated_separation_matches_measured_rotation():
-    """실측 보정: 공식 간격 0.287로는 360° 회전이 약 376°로 계산됨 → config의 보정 간격으로는 360° 근처."""
+def test_robot_dimensions_in_config():
+    """바퀴 치수는 config/params.yaml의 robot에서 읽는다 (보정할 때 이 값만 바꿈). 지금은 공식값."""
     from floor_dirt.config import load_params
     robot = load_params()["robot"]
-    assert 0.29 <= robot["wheel_separation"] <= 0.31 and robot["wheel_radius"] == 0.033
-    wheel = 0.287 * math.radians(376.3) / 0.033 / 2          # 공식 간격 기준 376.3°에 해당하는 바퀴 각도
+    assert 0.28 <= robot["wheel_separation"] <= 0.31 and robot["wheel_radius"] == 0.033
+    assert robot["scan_points"] == 240
     od = WheelOdometry(robot["wheel_radius"], robot["wheel_separation"])
     od.update(0.0, 0.0, 0.0)
+    wheel = robot["wheel_separation"] * math.pi / robot["wheel_radius"]      # 한 바퀴에 필요한 바퀴 각도
     _drive(od, 200, -wheel / 200, wheel / 200)
-    assert abs(math.degrees(od.total_yaw) - 360.0) < 3.0
+    assert abs(math.degrees(od.total_yaw) - 360.0) < 1e-6

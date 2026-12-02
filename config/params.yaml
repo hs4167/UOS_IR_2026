@@ -12,8 +12,8 @@ roi:                      # base_footprint 기준 근거리 관심 영역 (x 전
 
 robot:                    # bringup 보정 노드(ros_nodes/robot_fix.py)가 바퀴 엔코더로 odom을 계산할 때 쓰는 치수
   wheel_radius: 0.033     # [m] 공식값
-  wheel_separation: 0.300 # [m] 공식값 0.287 → 실측 보정 (2026-12-02): 제자리 360° 회전 3회가 380·378·371°로,
-                          # 12-01 bag은 바퀴 760° vs LiDAR 728°로 계산됨 → 둘 다 약 1.044배 → 0.287 × 1.044
+  wheel_separation: 0.287 # [m] 공식값. 2026-12-02 회전 시험이 서로 달라(수동 3회 1.03~1.06배, 재시험 1.003배,
+                          # 12-01 bag 바퀴 760° vs LiDAR 728° = 1.044배) 보정하지 않음. LiDAR 실측과 비교해 정한 뒤 바꿀 것
   scan_points: 240        # LiDAR 스캔을 이 점 개수로 고정 (LDS-02는 235~245로 변해 slam_toolbox가 버림)
 
 grid:
