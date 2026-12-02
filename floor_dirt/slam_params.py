@@ -32,7 +32,7 @@ def localization_config(cfg, map_noext, start_pose=(0.0, 0.0, 0.0), use_sim_time
     # type: (dict, str, Sequence[float], bool) -> dict
     """위치 추정 모드 설정: 저장된 지도(posegraph)를 불러와 start_pose (x, y, yaw[rad])에서 시작.
 
-    use_sim_time: 주행 후 bag 재생으로 위치를 계산할 때 (/clock = bag 시각)."""
+    use_sim_time: bag 재생 시각(/clock)으로 계산할 때."""
     out = yaml.safe_load(yaml.safe_dump(cfg))       # 깊은 복사
     p = out[NODE]["ros__parameters"]
     p["mode"] = "localization"
