@@ -119,7 +119,7 @@ def accumulate(dm, fr, pf, pose, frame_id=-1, stride=2):
 
 def region_photo(frame_bgr, pose, H, region, grid, margin=0.05):
     # type: (np.ndarray, tuple, np.ndarray, object, GridMeta, float) -> Optional[np.ndarray]
-    """구역 사각형(+여백)을 그 사진으로 되돌려 잘라 보라색 테두리를 그린다. 사진 밖이면 None."""
+    """구역 사각형(+여백)을 그 사진으로 되돌린 범위를 잘라낸다 (테두리 없이 원본 그대로). 사진 밖이면 None."""
     r0, c0, r1, c1 = region.bbox_cells
     res = grid.resolution
     x0, x1 = grid.origin_x + c0 * res - margin, grid.origin_x + c1 * res + margin
@@ -132,9 +132,7 @@ def region_photo(frame_bgr, pose, H, region, grid, margin=0.05):
     u1, v1 = np.clip(np.ceil(uv.max(0)), 0, [w, h]).astype(int)
     if u1 - u0 < 4 or v1 - v0 < 4:
         return None
-    crop = frame_bgr[v0:v1, u0:u1].copy()
-    cv2.polylines(crop, [np.round(uv - [u0, v0]).astype(np.int32).reshape(-1, 1, 2)], True, (200, 0, 200), 2, cv2.LINE_AA)
-    return crop
+    return frame_bgr[v0:v1, u0:u1].copy()
 
 
 def stage_image(img, fr, scan, H, text=""):

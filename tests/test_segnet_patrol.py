@@ -94,3 +94,6 @@ def test_run_finds_dirt_on_map_with_pose_bias():
     f = frames[r.best_frame]
     crop = region_photo(f.image, f.pose, H, r, GRID)
     assert crop is not None and crop.size > 0
+    h, w = crop.shape[:2]                                   # 테두리 없이 원본 일부 그대로
+    assert any((f.image[v:v + h, u:u + w] == crop).all() for v in range(f.image.shape[0] - h + 1)
+               for u in range(f.image.shape[1] - w + 1))

@@ -174,7 +174,7 @@ def save_png_atomic(path, img):
 
 def region_crop(frame_bgr, result, region, margin_cells=5):
     # type: (np.ndarray, WarpResult, Region, int) -> Optional[np.ndarray]
-    """대표 사진: 구역 바운딩 박스(+여백)를 카메라 원본 위치로 되돌려 잘라낸다. 화면 밖이면 None."""
+    """대표 사진: 구역 바운딩 박스(+여백)를 카메라 원본 위치로 되돌려 잘라낸다 (테두리 없음). 화면 밖이면 None."""
     r0, c0, r1, c1 = region.bbox_cells
     cells = np.array([[c0 - margin_cells, r0 - margin_cells], [c1 + margin_cells, r0 - margin_cells],
                       [c1 + margin_cells, r1 + margin_cells], [c0 - margin_cells, r1 + margin_cells]], float)
@@ -185,10 +185,7 @@ def region_crop(frame_bgr, result, region, margin_cells=5):
     u1, v1 = np.clip(np.ceil(uv.max(0)), 0, [w, h]).astype(int)
     if u1 - u0 < 4 or v1 - v0 < 4:
         return None
-    crop = frame_bgr[v0:v1, u0:u1].copy()
-    poly = np.round(uv - [u0, v0]).astype(np.int32).reshape(-1, 1, 2)
-    cv2.polylines(crop, [poly], True, COL_REGION, 2, cv2.LINE_AA)
-    return crop
+    return frame_bgr[v0:v1, u0:u1].copy()
 
 
 # ---------------------------------------------------------------- 디버그 오버레이 (카메라 화면)
