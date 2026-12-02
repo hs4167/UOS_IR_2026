@@ -65,6 +65,8 @@ UOS_IR_2026/
 │   ├── recording.py        녹화 로직: 저장 주기, 사진·스캔 시각 짝짓기, TF 대기열
 │   ├── occupancy.py        LiDAR 지도: OccupancyGrid → pgm/yaml 저장, 지도 뷰어 그림
 │   ├── tegralog.py         젯슨 자원 기록: 녹화·처리 중 tegrastats.log 저장, 메모리·CPU·GPU·온도 요약
+│   ├── wheel_odom.py       바퀴 엔코더 → odom (turtlebot3_node 2.1.1의 초기화 안 된 자세 변수로 yaw가 멈추는 문제 대체)
+│   ├── scan_fix.py         LiDAR 스캔을 고정 점 개수로 (LDS-02의 점 개수 변동으로 slam_toolbox가 스캔을 버리는 문제 대체)
 │   ├── offline_pose.py     사진 먼저·위치 나중: raw 사진 기록, 시각별 위치·스캔 붙여 데이터셋 만들기
 │   ├── eval_align.py       평가 보조: 정답 전체를 이동·회전(·좌우 뒤집기)해 구역에 맞춰 보고 기준 차이 원인 짐작
 │   ├── segnet_patrol.py    단순 segNet 정찰: 사진 전체 segNet 바닥 아님 − LiDAR 제외 − ROI 밖 = 오염 → 픽셀을 지도 칸에 누적
@@ -86,6 +88,7 @@ UOS_IR_2026/
 │   ├── dataset_recorder.py 주행 녹화: 사진 + 찍은 순간의 위치(TF) + LiDAR → data/<run>/
 │   ├── map_viewer.py       지도 뷰어 (RViz 대신): 지도 + 로봇 + LiDAR → 브라우저 :8082
 │   ├── map_saver.py        /map → maps/<이름>.pgm/yaml (기존 지도 백업)
+│   ├── robot_fix.py        bringup 보정: /joint_states → /odom + TF, /scan_raw → /scan(240점). robot.sh가 함께 실행
 │   ├── image_recorder.py   사진만 녹화 (웹캠 직접 읽기, 시각만) → data/<run>/raw/
 │   ├── offline_localize.py bag 재생(/clock 직접 발행) + slam_toolbox 위치 추정 → 사진마다 지도 위치
 │   ├── drive_recorder.py   teleop /cmd_vel → routes/<이름>.csv
@@ -125,6 +128,7 @@ UOS_IR_2026/
 │   ├── test_viz.py         시각화 테스트 (색·방향·빗금·구역 표시, LiDAR 배경, 오버레이, 구역 사진, 디버그 출력)
 │   ├── test_e2e.py         합성 강의실 E2E: 기준 주행 → 정찰 → 오염 3개 검출·오탐 0·위치 오차 2 cm 이내
 │   ├── test_offline.py     오프라인 실행 테스트 (평가 짝짓기, 결과 웹, 스크립트 전체 흐름)
+│   ├── test_wheel_odom.py  바퀴 odom·스캔 고정 테스트 (직진, 제자리 360°, 엔코더 튐, 점 개수 235~245 → 240)
 │   ├── test_offline_pose.py 사진 먼저·위치 나중 테스트 (사진 기록, 시각별 스캔, 위치 없는 사진 제외)
 │   ├── test_eval_align.py  평가 어긋남 확인 테스트 (몸체 앞면 6.4 cm, 회전·이동, 좌우 뒤집힘, 흩어진 오차)
 │   ├── test_anomaly.py     사진 안 오염 찾기 테스트 (종이·이음새·조명·제외, 위치 3 cm 어긋난 정찰에서 오탐 0)
@@ -173,7 +177,7 @@ conda를 끈 상태에서 저장소 폴더로 이동한 뒤 실행합니다.
 
 | 터미널 | 명령 | 역할 |
 | ------ | ---- | ---- |
-| 1 | `./scripts/robot.sh` | 환경 설정 + bringup (OpenCR, LiDAR) |
+| 1 | `./scripts/robot.sh` | 환경 설정 + bringup (OpenCR, LiDAR) + 보정 노드(`robot_fix.py`: 바퀴 엔코더 odom, 240점 고정 스캔). 원래 동작은 `TB3_FIX=0 ./scripts/robot.sh` |
 | 2 | `./scripts/teleop.sh` | 키보드 주행 |
 | 3 | `./scripts/odom_monitor.sh` | 오도메트리 확인 |
 | 4 | `conda activate test1001` → `./scripts/monitor.sh` | 실시간 모니터 |
