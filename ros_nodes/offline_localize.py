@@ -52,7 +52,7 @@ def main():
     from rosidl_runtime_py.utilities import get_message
 
     params = load_params()
-    lo = params["exclusion"].get("lidar_origin", (-0.064, 0.0))
+    lo = params["exclusion"].get("lidar_origin", (0.0, 0.0))
     lidar_pose = (float(lo[0]), float(lo[1]), 0.0)
     bag_dir = os.path.join(raw_dir(args.run), "bag")
     images = read_image_log(args.run)
