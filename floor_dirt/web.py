@@ -3,13 +3,15 @@
   /                         보기 페이지 (주행 선택, 결과 지도, 구역 표, 요약, 평가, 처리 시간)
   /api/runs                 results/ 아래 정찰 결과 목록
   /api/run/<run>            한 주행의 요약 (dirt_regions.json + evaluation.json + timing 중앙값)
-  /files/<run>/<경로>       결과 파일 (dirt_map.png, dirt_map_base.png, regions/*.jpg …)
+  /api/cells/<run>          구역별 오염 의심 칸 목록 (dirt_map.npz에서 다시 묶음)
+  /map/<run>.png            흰 바탕 LiDAR 지도 (벽만 회색, 격자 1칸 = 1픽셀, 위쪽 = +y)
+  /files/<run>/<경로>       결과 파일 (regions/*.jpg …)
 
-결과 지도는 구역 사각형이 없는 dirt_map_base.png 위에, 표에서 고른 구역만 브라우저가 겹쳐 그린다
-(평가가 있으면 정답 위치도). 예전 결과처럼 dirt_map_base.png가 없으면 전체 구역이 그려진 dirt_map.png를 보여 준다.
+오염 지도는 흰 바탕 지도 위에, 목록에서 고른 구역의 의심 칸만 브라우저가 빨갛게 칠한다.
+지도와 칸은 결과 폴더의 dirt_map.npz와 run_info.yaml(지도 경로, dirt_map 설정)로 그때그때 만든다
+→ 예전 결과도 다시 처리하지 않고 볼 수 있다.
 
-읽기 전용이며 results/ 폴더 밖의 파일은 내주지 않는다.
-정찰이 진행 중이면 run_patrol.py가 몇 초마다 지도·json을 바꿔 쓰므로, 페이지가 2초마다 다시 불러온다.
+읽기 전용이며 results/ 폴더 밖의 파일은 내주지 않는다. 새로고침은 버튼으로만 한다.
 """
 
 import csv
@@ -82,11 +84,81 @@ def run_summary(root, run):
     from floor_dirt.tegralog import summarize_file
     data["resources"] = summarize_file(os.path.join(d, "tegrastats.log")) if os.path.isfile(
         os.path.join(d, "tegrastats.log")) else None
-    data["map_mtime"] = os.path.getmtime(os.path.join(d, "dirt_map.png")) if os.path.isfile(
-        os.path.join(d, "dirt_map.png")) else None
-    base = os.path.join(d, data.get("map_base") or "dirt_map_base.png")
-    data["map_base_mtime"] = os.path.getmtime(base) if os.path.isfile(base) else None
     return data
+
+
+def _run_info(d):
+    import yaml
+    p = os.path.join(d, "run_info.yaml")
+    if not os.path.isfile(p):
+        return {}
+    with open(p, "r", encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+def _find(path, base_dirs):
+    """상대 경로면 base_dirs 순서로 찾는다. 없으면 None."""
+    if not path:
+        return None
+    if os.path.isabs(path):
+        return path if os.path.isfile(path) else None
+    for b in base_dirs:
+        p = os.path.join(b, path)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def _dirt_cfg(info):
+    from floor_dirt.config import load_params
+    cfg = dict(load_params()["dirt_map"])
+    cfg.update((info.get("params") or {}).get("dirt_map") or {})   # 처리할 때 쓴 설정 우선
+    return cfg
+
+
+def region_cells(d):
+    """결과 폴더 → {"grid": {...}, "cells": {구역 번호: [[row, col], ...]}, "warning": str 또는 None}.
+
+    dirt_map.npz에서 의심 칸을 다시 묶고, 번호는 dirt_regions.json의 구역 중심과 맞춰 붙인다
+    (설정이 바뀌어 묶음이 달라지면 가장 가까운 중심을 쓰고 warning을 남긴다).
+    """
+    import numpy as np
+    from floor_dirt.dirt_map import DirtMap
+    dm = DirtMap.load(d, _dirt_cfg(_run_info(d)))
+    regions, labels = dm.extract_regions()
+    with open(os.path.join(d, "dirt_regions.json"), "r", encoding="utf-8") as f:
+        saved = json.load(f).get("regions", [])
+    cells, warn = {}, None
+    for reg in regions:
+        dist = [(((s["center"][0] - reg.center[0]) ** 2 + (s["center"][1] - reg.center[1]) ** 2) ** 0.5, s["id"])
+                for s in saved]
+        if not dist:
+            break
+        dmin, sid = min(dist)
+        if dmin > 1e-3:
+            warn = "dirt_map.npz에서 다시 묶은 구역이 dirt_regions.json과 다릅니다 (가장 가까운 번호로 표시)"
+        rr, cc = np.nonzero(labels == reg.id)
+        cells.setdefault(str(sid), []).extend([int(r), int(c)] for r, c in zip(rr, cc))
+    return {"grid": dict(dm.grid._asdict()), "cells": cells, "warning": warn}
+
+
+def base_map_png(d, repo_root):
+    """흰 바탕 지도 PNG 바이트: 벽(LiDAR 점유) 회색, 나머지 흰색. 지도를 못 찾으면 전부 흰색."""
+    import cv2
+    import numpy as np
+    from floor_dirt.dirt_map import NPZ_NAME
+    with np.load(os.path.join(d, NPZ_NAME)) as z:
+        g = z["grid"]
+    from floor_dirt.projection import GridMeta
+    grid = GridMeta(float(g[0]), float(g[1]), float(g[2]), int(g[3]), int(g[4]))
+    img = np.full((grid.height, grid.width), 255, np.uint8)
+    map_yaml = _find(_run_info(d).get("map"), [repo_root, d, os.getcwd()])
+    if map_yaml:
+        from floor_dirt.viz import COL_OCC, lidar_background
+        bg = lidar_background(map_yaml, grid)
+        img[bg == COL_OCC] = 150
+    ok, buf = cv2.imencode(".png", img[::-1])
+    return buf.tobytes()
 
 
 def safe_path(root, rel):
@@ -99,8 +171,11 @@ def safe_path(root, rel):
 
 
 class ResultsServer:
-    def __init__(self, results_dir, port=8000, host="0.0.0.0"):
+    def __init__(self, results_dir, port=8000, host="0.0.0.0", repo_root=None):
         self.root = os.path.abspath(results_dir)
+        if repo_root is None:
+            from floor_dirt.config import REPO_ROOT as repo_root
+        self.repo_root = repo_root
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -132,6 +207,18 @@ class ResultsServer:
                     try:
                         return self._json(run_summary(server.root, run))
                     except (OSError, ValueError) as e:   # 쓰는 도중에 읽은 경우 등
+                        return self._json({"error": str(e)}, 503)
+                if path.startswith("/api/cells/") or (path.startswith("/map/") and path.endswith(".png")):
+                    cells = path.startswith("/api/cells/")
+                    run = path[len("/api/cells/"):].strip("/") if cells else path[len("/map/"):-len(".png")]
+                    d = safe_path(server.root, run)
+                    if d is None or "/" in run or not os.path.isfile(os.path.join(d, "dirt_map.npz")):
+                        return self._json({"error": "dirt_map.npz 없음: {}".format(run)}, 404)
+                    try:
+                        if cells:
+                            return self._json(region_cells(d))
+                        return self._send(200, "image/png", base_map_png(d, server.repo_root))
+                    except (OSError, ValueError, KeyError) as e:
                         return self._json({"error": str(e)}, 503)
                 if path.startswith("/files/"):
                     p = safe_path(server.root, path[len("/files/"):])
@@ -184,9 +271,9 @@ PAGE = r"""<!doctype html>
   .top .card { margin-bottom:0; }
   .card h2 { font-size:15px; margin:0 0 8px; }
   .mapwrap { position:relative; line-height:0; }
-  #map { width:100%; height:auto; image-rendering: pixelated; border-radius:4px; background:#fff; }
+  #map { width:100%; height:auto; image-rendering: pixelated; border-radius:4px; background:#fff; border:1px solid var(--line); }
   #overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
-  .note { font-size:12px; color:var(--dim); margin-top:6px; line-height:1.5; }
+  #mapwarn { font-size:12px; color:var(--bad); margin-top:6px; }
   .tools { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
   .tools button { font-size:12px; padding:3px 8px; }
   #picker { max-height:70vh; overflow:auto; border-top:1px solid var(--line); }
@@ -213,26 +300,26 @@ PAGE = r"""<!doctype html>
 <header>
   <h1>청소 구역 탐지 결과</h1>
   <label>주행 <select id="run"></select></label>
-  <label><input type="checkbox" id="live" checked> 자동 새로고침 (2초)</label>
+  <button id="reload">새로고침</button>
   <span id="status">불러오는 중…</span>
 </header>
 <div class="top">
   <div class="card"><h2>오염 지도</h2>
-    <div class="mapwrap"><img id="map" alt="오염 지도"><svg id="overlay"></svg></div>
-    <div class="note" id="mapnote"></div>
+    <div class="mapwrap"><img id="map" alt="오염 지도"><svg id="overlay" shape-rendering="crispEdges"></svg></div>
+    <div id="mapwarn"></div>
   </div>
   <div class="card"><h2>지도에 표시할 구역</h2>
     <div class="tools">
       <button id="all">전체</button><button id="none">해제</button>
       <button id="hits" hidden>정답에 맞은 것</button><button id="fps" hidden>오탐만</button>
     </div>
-    <label id="truthopt" hidden style="font-size:13px;display:block;margin-bottom:6px"><input type="checkbox" id="truth" checked> 정답 위치 표시 (원 = 짝짓기 반경)</label>
+    <label id="truthopt" hidden style="font-size:13px;display:block;margin-bottom:6px"><input type="checkbox" id="truth"> 정답 위치 표시 (원 = 짝짓기 반경)</label>
     <div id="picker"></div>
   </div>
 </div>
 <main>
   <section>
-    <div class="card"><h2>오염 구역 <span style="font-size:12px;color:var(--dim);font-weight:normal">(줄을 누르면 지도 표시 켜기/끄기)</span></h2><div id="regions"></div></div>
+    <div class="card"><h2>오염 구역 <span style="font-size:12px;color:var(--dim);font-weight:normal">(줄을 누르면 지도에 표시 켜기/끄기)</span></h2><div id="regions"></div></div>
   </section>
   <section>
     <div class="card"><h2>요약</h2><div class="stats" id="stats"></div></div>
@@ -244,7 +331,7 @@ PAGE = r"""<!doctype html>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
-let current = null, lastMap = null, data = null;
+let current = null, data = null, cells = null;
 let selected = new Set(), hover = null;
 const fmt = (v, d=2) => (v === null || v === undefined) ? "-" : Number(v).toFixed(d);
 const cm = (m) => (m === null || m === undefined) ? "-" : (m * 100).toFixed(1);
@@ -259,7 +346,11 @@ async function loadRuns() {
   if (sel.value !== current) switchRun(sel.value);
 }
 
-function switchRun(name) { current = name; lastMap = null; data = null; selected = new Set(); hover = null; refresh(); }
+function switchRun(name) {
+  current = name; data = null; cells = null; selected = new Set(); hover = null;
+  $("map").src = `/map/${encodeURIComponent(name)}.png?t=${Date.now()}`;
+  refresh();
+}
 
 function stat(label, value) { return `<div class="stat"><b class="num">${value}</b><span>${label}</span></div>`; }
 
@@ -270,33 +361,25 @@ function matchedNames(d) {
   return m;
 }
 
-// ---- 지도 위 겹쳐 그리기 (구역 사각형·정답). 좌표 규칙은 floor_dirt/viz.py render_dirt_map과 같다
+// ---- 지도 위 겹쳐 그리기: 고른 구역의 의심 칸(빨강), 정답 위치. 단위 = 격자 칸 (지도 그림 1픽셀 = 1칸, 위쪽 = +y)
 function drawOverlay() {
-  const svg = $("overlay"), img = $("map");
-  if (!data || !img.naturalWidth) { svg.innerHTML = ""; return; }
-  if (!data.map_base_mtime) { svg.innerHTML = ""; return; }   // 예전 결과: 사각형이 이미 그림에 있음
-  const g = data.grid, s = data.map_scale || 2, Hpx = g.height * s;
-  svg.setAttribute("viewBox", `0 0 ${img.naturalWidth} ${img.naturalHeight}`);
-  const lw = Math.max(1, s / 2), fs = 7 + 2 * s;
+  const svg = $("overlay");
+  if (!cells || !cells.grid) { svg.innerHTML = ""; return; }
+  const g = cells.grid, W = g.width, H = g.height;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const path = (id) => (cells.cells[id] || []).map(([r, c]) => `M${c} ${H - 1 - r}h1v1h-1z`).join("");
   let out = "";
-  const show = new Set(selected); if (hover != null) show.add(hover);
-  for (const r of data.regions) {
-    if (!show.has(r.id)) continue;
-    const [rr0, cc0, rr1, cc1] = r.bbox_cells, pad = 2 * s;
-    const x0 = cc0 * s - pad, x1 = cc1 * s - 1 + pad, y0 = Hpx - rr1 * s - pad, y1 = Hpx - rr0 * s - 1 + pad;
-    const dash = selected.has(r.id) ? "" : `stroke-dasharray="${2 * s} ${s}"`;
-    out += `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="none" stroke="var(--accent)" stroke-width="${lw}" ${dash}/>`;
-    out += `<text x="${x1 + 2}" y="${Math.max(y0 + fs * 0.8, fs)}" font-size="${fs}" fill="var(--accent)" stroke="#fff" stroke-width="${fs / 5}" paint-order="stroke" font-weight="bold">${r.id}</text>`;
-  }
-  const ev = data.evaluation;
+  for (const id of selected) out += `<path d="${path(id)}" fill="#e0201c"/>`;
+  if (hover != null && !selected.has(hover)) out += `<path d="${path(hover)}" fill="#e0201c" fill-opacity="0.4"/>`;
+  const ev = data && data.evaluation;
   if (ev && $("truth").checked) {
-    const px = (x, y) => [(x - g.origin_x) / g.resolution * s, Hpx - (y - g.origin_y) / g.resolution * s];
-    const rad = (ev.match_radius_m || 0.05) / g.resolution * s;
+    const rad = (ev.match_radius_m || 0.05) / g.resolution;
     for (const it of ev.items) {
-      const [u, v] = px(it.x, it.y), col = it.found ? "var(--ok)" : "var(--bad)";
-      out += `<circle cx="${u}" cy="${v}" r="${rad}" fill="none" stroke="${col}" stroke-width="${lw}" stroke-dasharray="${s} ${s}"/>`;
-      out += `<path d="M${u - 2 * s} ${v}h${4 * s}M${u} ${v - 2 * s}v${4 * s}" stroke="${col}" stroke-width="${lw}"/>`;
-      out += `<text x="${u + rad + 2}" y="${v + fs * 0.35}" font-size="${fs * 0.85}" fill="${col}" stroke="#fff" stroke-width="${fs / 5}" paint-order="stroke">${esc(it.name)}</text>`;
+      const u = (it.x - g.origin_x) / g.resolution, v = H - (it.y - g.origin_y) / g.resolution;
+      const col = it.found ? "#2e8b57" : "#d23c3c";
+      out += `<g shape-rendering="geometricPrecision"><circle cx="${u}" cy="${v}" r="${rad}" fill="none" stroke="${col}" stroke-width="0.5" stroke-dasharray="1 1"/>`;
+      out += `<path d="M${u - 2} ${v}h4M${u} ${v - 2}v4" stroke="${col}" stroke-width="0.5"/>`;
+      out += `<text x="${u + rad + 1}" y="${v + 1.2}" font-size="3.5" fill="${col}">${esc(it.name)}</text></g>`;
     }
   }
   svg.innerHTML = out;
@@ -334,7 +417,7 @@ $("none").onclick = () => setSelected([]);
 $("hits").onclick = () => data && setSelected(Object.keys(matchedNames(data)).map(Number));
 $("fps").onclick = () => data && setSelected(((data.evaluation || {}).false_positive_regions || []).map(r => r.id));
 $("truth").onchange = drawOverlay;
-$("map").onload = drawOverlay;
+$("reload").onclick = () => { loadRuns(); if (current) { cells = null; $("map").src = `/map/${encodeURIComponent(current)}.png?t=${Date.now()}`; refresh(); } };
 
 async function refresh() {
   if (!current) return;
@@ -345,13 +428,11 @@ async function refresh() {
   data = d;
   const ids = new Set(d.regions.map(r => r.id));
   selected = new Set([...selected].filter(id => ids.has(id)));   // 다시 처리돼 없어진 번호는 뺀다
-  const base = d.map_base_mtime ? (d.map_base || "dirt_map_base.png") : "dirt_map.png";
-  const stamp = d.map_base_mtime || d.map_mtime;
-  const key = base + stamp;
-  if (key !== lastMap) { $("map").src = `/files/${encodeURIComponent(current)}/${base}?t=${stamp}`; lastMap = key; }
-  $("mapnote").innerHTML = (d.map_base_mtime ? "" : `<b>이 결과에는 구역 없는 지도(dirt_map_base.png)가 없어 전체 구역이 그려진 그림을 보여 줍니다. 구역을 골라 보려면 segnet_patrol.py를 다시 실행하세요.</b><br>`) +
-    "연두 = 깨끗함, 노랑→빨강 = 오염 의심(확률), 회색 빗금 = 봤지만 판정 못 함, 자홍 사각형 = 고른 구역(점선 = 마우스를 올린 구역), 파랑 = 로봇·경로" +
-    (d.evaluation ? ", 정답 = 초록(맞힘)/빨강(놓침) 십자와 짝짓기 반경 원" : "");
+  if (!cells) {
+    try { cells = await (await fetch(`/api/cells/${encodeURIComponent(current)}`)).json(); }
+    catch (e) { cells = { error: "칸 정보를 못 불러옴" }; }
+  }
+  $("mapwarn").textContent = cells.error || cells.warning || "";
   renderPicker();
   drawOverlay();
   const s = d.summary || {};
@@ -404,8 +485,6 @@ async function refresh() {
 
 $("run").onchange = () => switchRun($("run").value);
 loadRuns();
-setInterval(() => { if ($("live").checked) refresh(); }, 2000);
-setInterval(() => { if ($("live").checked) loadRuns(); }, 10000);
 </script>
 </body>
 </html>
