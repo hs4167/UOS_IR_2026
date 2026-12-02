@@ -104,6 +104,7 @@ revisit:                  # [4] 재방문 · 처리 여부 검증
 
 viz:
   update_interval_s: 2.0
+  mosaic_resolution: 0.005   # [m] 결과 웹의 바닥 사진 모자이크 해상도 (floor_dirt/mosaic.py). 결과 격자의 정수분의 1
 
 debug:
   output: none            # none | file | http (브라우저) | rtsp (젯슨 전용, VLC 필요)

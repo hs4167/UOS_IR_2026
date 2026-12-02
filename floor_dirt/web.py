@@ -5,9 +5,10 @@
   /api/run/<run>            한 주행의 요약 (dirt_regions.json + evaluation.json + timing 중앙값)
   /api/cells/<run>          구역별 오염 의심 칸 목록 (dirt_map.npz에서 다시 묶음)
   /map/<run>.png            흰 바탕 LiDAR 지도 (벽만 회색, 격자 1칸 = 1픽셀, 위쪽 = +y)
-  /files/<run>/<경로>       결과 파일 (regions/*.jpg …)
+  /files/<run>/<경로>       결과 파일 (regions/*.jpg, floor_mosaic.png …)
 
-오염 지도는 흰 바탕 지도 위에, 목록에서 고른 구역의 의심 칸만 브라우저가 빨갛게 칠한다.
+오염 지도는 흰 바탕 지도 위에 바닥 사진 모자이크(floor_mosaic.png, 있으면)를 깔고,
+목록에서 고른 구역의 의심 칸만 브라우저가 빨갛게 칠한다.
 지도와 칸은 결과 폴더의 dirt_map.npz와 run_info.yaml(지도 경로, dirt_map 설정)로 그때그때 만든다
 → 예전 결과도 다시 처리하지 않고 볼 수 있다.
 
@@ -77,6 +78,8 @@ def run_summary(root, run):
         with open(ev, "r", encoding="utf-8") as f:
             data["evaluation"] = json.load(f)
     data["timing"] = timing_medians(os.path.join(d, "timing.csv"))
+    mos = os.path.join(d, "floor_mosaic.png")
+    data["mosaic_mtime"] = os.path.getmtime(mos) if os.path.isfile(mos) else None
     rv = os.path.join(d, "revisit.json")
     if os.path.isfile(rv):
         with open(rv, "r", encoding="utf-8") as f:
@@ -272,6 +275,7 @@ PAGE = r"""<!doctype html>
   .card h2 { font-size:15px; margin:0 0 8px; }
   .mapwrap { position:relative; line-height:0; }
   #map { width:100%; height:auto; image-rendering: pixelated; border-radius:4px; background:#fff; border:1px solid var(--line); }
+  #mosaic { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
   #overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
   #mapwarn { font-size:12px; color:var(--bad); margin-top:6px; }
   .tools { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
@@ -305,7 +309,11 @@ PAGE = r"""<!doctype html>
 </header>
 <div class="top">
   <div class="card"><h2>오염 지도</h2>
-    <div class="mapwrap"><img id="map" alt="오염 지도"><svg id="overlay" shape-rendering="crispEdges"></svg></div>
+    <div class="mapwrap"><img id="map" alt="오염 지도"><img id="mosaic" alt="" hidden><svg id="overlay" shape-rendering="crispEdges"></svg></div>
+    <div class="tools" style="margin-top:8px;font-size:13px;align-items:center">
+      <label id="mosaicopt" hidden><input type="checkbox" id="showmosaic" checked> 바닥 사진</label>
+      <label>빨강 진하기 <input type="range" id="alpha" min="0.2" max="1" step="0.1" value="0.6" style="vertical-align:middle"></label>
+    </div>
     <div id="mapwarn"></div>
   </div>
   <div class="card"><h2>지도에 표시할 구역</h2>
@@ -369,8 +377,9 @@ function drawOverlay() {
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const path = (id) => (cells.cells[id] || []).map(([r, c]) => `M${c} ${H - 1 - r}h1v1h-1z`).join("");
   let out = "";
-  for (const id of selected) out += `<path d="${path(id)}" fill="#e0201c"/>`;
-  if (hover != null && !selected.has(hover)) out += `<path d="${path(hover)}" fill="#e0201c" fill-opacity="0.4"/>`;
+  const a = +$("alpha").value;
+  for (const id of selected) out += `<path d="${path(id)}" fill="#e0201c" fill-opacity="${a}"/>`;
+  if (hover != null && !selected.has(hover)) out += `<path d="${path(hover)}" fill="#e0201c" fill-opacity="${a / 2}"/>`;
   const ev = data && data.evaluation;
   if (ev && $("truth").checked) {
     const rad = (ev.match_radius_m || 0.05) / g.resolution;
@@ -417,6 +426,17 @@ $("none").onclick = () => setSelected([]);
 $("hits").onclick = () => data && setSelected(Object.keys(matchedNames(data)).map(Number));
 $("fps").onclick = () => data && setSelected(((data.evaluation || {}).false_positive_regions || []).map(r => r.id));
 $("truth").onchange = drawOverlay;
+$("alpha").oninput = drawOverlay;
+$("showmosaic").onchange = showMosaic;
+function showMosaic() {
+  const m = $("mosaic"), has = data && data.mosaic_mtime;
+  $("mosaicopt").hidden = !has;
+  m.hidden = !(has && $("showmosaic").checked);
+  if (has) {
+    const src = `/files/${encodeURIComponent(current)}/floor_mosaic.png?t=${data.mosaic_mtime}`;
+    if (m.dataset.src !== src) { m.src = src; m.dataset.src = src; }
+  }
+}
 $("reload").onclick = () => { loadRuns(); if (current) { cells = null; $("map").src = `/map/${encodeURIComponent(current)}.png?t=${Date.now()}`; refresh(); } };
 
 async function refresh() {
@@ -433,6 +453,7 @@ async function refresh() {
     catch (e) { cells = { error: "칸 정보를 못 불러옴" }; }
   }
   $("mapwarn").textContent = cells.error || cells.warning || "";
+  showMosaic();
   renderPicker();
   drawOverlay();
   const s = d.summary || {};

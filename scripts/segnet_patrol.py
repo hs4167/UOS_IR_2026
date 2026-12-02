@@ -3,6 +3,7 @@
 
 기존 run_patrol.py(6단계)와 별도. 결과 형식은 같아서 evaluate.py·serve_results.py를 그대로 쓴다.
 결과: <out>/dirt_map.png (지도 위 오염 구역), dirt_regions.json, regions/*.jpg (구역 사진),
+      floor_mosaic.png (정찰 사진들을 지도에 이어 붙인 바닥 사진, 웹 지도 바탕),
       stages/frame_XXXXXX.jpg (단계 4칸: 원본 | LiDAR 제외 | segNet 바닥 아님 | 오염)
 
 --reference <기준 녹화 폴더>를 주면 오염 덩어리 중 기준 사진과 달라진 것만 남긴다 (floor_dirt/ref_check.py).
@@ -119,6 +120,11 @@ def main():
         print("[segnet_patrol] 기준 비교 덩어리: 남김 {kept}, 뺌 {removed}, 확인 불가 {unverified} "
               "(같은 곳 기준 사진 없는 프레임 {no_ref})".format(**checker.stats), flush=True)
     regions = export(out, dm, path, grid, ds, H, maps, args.map, run, extra)
+    from floor_dirt.mosaic import build_mosaic
+    t1 = time.monotonic()
+    build_mosaic(ds, H, grid, params["roi"], maps, float(params.get("viz", {}).get("mosaic_resolution", 0.005)),
+                 results_dir=out)
+    print("[segnet_patrol] 바닥 사진 모자이크 {:.0f}초".format(time.monotonic() - t1), flush=True)
     with open(os.path.join(out, "run_info.yaml"), "w", encoding="utf-8") as fp:
         yaml.safe_dump({"kind": "patrol", "method": method, "run": args.run, "map": args.map,
                         "reference": args.reference,
