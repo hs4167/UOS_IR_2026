@@ -25,7 +25,7 @@ from floor_dirt.floor_grid import FloorGrid
 from floor_dirt.masks import Detection, ImageExcluder, window_keep_mask
 from floor_dirt.projection import GridMeta, WarpResult, roi_corners_pixel, undistort, warp_to_grid, window_slices
 from floor_dirt.timing import StageTimer
-from floor_dirt.viz import debug_overlay, region_crop, render_dirt_map, save_png_atomic, window_to_image
+from floor_dirt.viz import MAP_BASE, debug_overlay, region_crop, render_dirt_map, save_png_atomic, window_to_image
 
 REFERENCE_STAGES = ["undistort", "exclude_image", "warp", "exclude_grid", "accumulate", "debug"]
 PATROL_STAGES = ["undistort", "exclude_image", "warp", "exclude_grid", "compare", "update", "debug"]
@@ -212,11 +212,10 @@ class Patroller(_FrameProcessor):
                     cv2.imwrite(os.path.join(results_dir, rel), crop)
                     photos[r.id] = rel
         self.dirt_map.save(results_dir)
-        img = render_dirt_map(self.dirt_map, regions, background=background,
-                              robot_pose=self.path[-1] if self.path else None,
-                              path_xy=np.array([p[:2] for p in self.path]) if len(self.path) > 1 else None,
-                              scale=scale)
-        save_png_atomic(os.path.join(results_dir, "dirt_map.png"), img)
+        draw = dict(background=background, robot_pose=self.path[-1] if self.path else None,
+                    path_xy=np.array([p[:2] for p in self.path]) if len(self.path) > 1 else None, scale=scale)
+        save_png_atomic(os.path.join(results_dir, "dirt_map.png"), render_dirt_map(self.dirt_map, regions, **draw))
+        save_png_atomic(os.path.join(results_dir, MAP_BASE), render_dirt_map(self.dirt_map, (), **draw))
         export_regions(os.path.join(results_dir, "dirt_regions.json"), regions, self.grid, run=run, extra={
             "frames": self.n_frames,
             "summary": self.dirt_map.summary(),
@@ -224,6 +223,7 @@ class Patroller(_FrameProcessor):
             "light_offset_median": float(np.median(self.offsets)) if self.offsets else 0.0,
             "detect_method": self.method,
             "map_scale": scale,
+            "map_base": MAP_BASE,
         })
         return regions
 

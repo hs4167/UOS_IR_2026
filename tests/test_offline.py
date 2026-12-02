@@ -89,9 +89,13 @@ def test_results_server(tmp_path):
     try:
         code, ctype, body = _get(base + "/")
         assert code == 200 and "text/html" in ctype and "청소 구역 탐지 결과".encode("utf-8") in body
+        assert "지도에 표시할 구역".encode("utf-8") in body
         assert json.loads(_get(base + "/api/runs")[2])[0]["name"] == "run_a"
         summ = json.loads(_get(base + "/api/run/run_a")[2])
         assert summ["n_regions"] == 2 and summ["timing"]["total"] == 5.0 and summ["map_mtime"] is not None
+        assert summ["map_base_mtime"] is None                        # 예전 결과: dirt_map.png만 있음
+        cv2.imwrite(os.path.join(root, "run_a", "dirt_map_base.png"), np.zeros((4, 4, 3), np.uint8))
+        assert json.loads(_get(base + "/api/run/run_a")[2])["map_base_mtime"] is not None
         code, ctype, body = _get(base + "/files/run_a/dirt_map.png")
         assert ctype == "image/png" and body[:4] == b"\x89PNG"
         for bad in ("/api/run/nope", "/files/../secret.txt", "/files/%2e%2e/secret.txt", "/files/run_a/none.png"):

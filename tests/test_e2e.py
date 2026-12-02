@@ -110,6 +110,9 @@ def test_results_files(e2e):
         assert cv2.imread(str(out / rel)) is not None
     img = cv2.imread(str(out / "dirt_map.png"))
     assert img is not None and img.shape[0] == GRID.height * data["map_scale"]
+    base = cv2.imread(str(out / data["map_base"]))                 # 구역 사각형 없는 지도 (웹이 고른 구역만 그림)
+    assert base is not None and base.shape == img.shape
+    assert (base != img).any()                                       # 차이 = 구역 사각형
     with open(str(out / "timing.csv"), newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == e2e["n"] and float(rows[0]["total_ms"]) > 0

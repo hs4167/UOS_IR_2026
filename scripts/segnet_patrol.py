@@ -29,7 +29,7 @@ from floor_dirt.dirt_map import export_regions  # noqa: E402
 from floor_dirt.offline import load_camera  # noqa: E402
 from floor_dirt.projection import GridMeta  # noqa: E402
 from floor_dirt.segnet_patrol import region_photo, run_frames, stage_image  # noqa: E402
-from floor_dirt.viz import lidar_background, render_dirt_map, save_png_atomic  # noqa: E402
+from floor_dirt.viz import MAP_BASE, lidar_background, render_dirt_map, save_png_atomic  # noqa: E402
 
 
 def export(out, dm, path, grid, ds, H, maps, map_yaml, run, extra):
@@ -50,11 +50,13 @@ def export(out, dm, path, grid, ds, H, maps, map_yaml, run, extra):
             photos[str(r.id)] = rel
     dm.save(out)
     bg = lidar_background(map_yaml, grid)
-    img = render_dirt_map(dm, regions, background=bg, robot_pose=path[-1] if path else None,
-                          path_xy=np.array([p[:2] for p in path]) if len(path) > 1 else None, scale=2)
-    save_png_atomic(os.path.join(out, "dirt_map.png"), img)
+    draw = dict(background=bg, robot_pose=path[-1] if path else None,
+                path_xy=np.array([p[:2] for p in path]) if len(path) > 1 else None, scale=2)
+    save_png_atomic(os.path.join(out, "dirt_map.png"), render_dirt_map(dm, regions, **draw))
+    save_png_atomic(os.path.join(out, MAP_BASE), render_dirt_map(dm, (), **draw))   # 구역 사각형 없음 (웹에서 골라 그림)
     export_regions(os.path.join(out, "dirt_regions.json"), regions, grid, run=run,
-                   extra=dict(extra, frames=len(path), summary=dm.summary(), photos=photos, map_scale=2))
+                   extra=dict(extra, frames=len(path), summary=dm.summary(), photos=photos, map_scale=2,
+                                         map_base=MAP_BASE))
     return regions
 
 
