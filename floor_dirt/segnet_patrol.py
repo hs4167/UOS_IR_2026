@@ -10,6 +10,8 @@ ROI 자르기·색 비교·기준 비교 없이 아래 단계만 한다.
   3. LiDAR 제외 영역 빼기 (기존 4단계와 같은 규칙: LiDAR 점 주변 lidar_radius + 점 뒤쪽 lidar_shadow)
      + ROI(params roi, 바퀴 축 앞 19~45 cm, 좌우 ±18 cm) 밖 픽셀 빼기 (use_roi: false면 카메라 앞 max_dist 안 전체)
        화면 가장자리는 렌즈 왜곡·바닥 좌표 오차가 커서 ROI 안만 판단한다
+  (선택) 기준 사진 비교: 기준 주행 사진 중 같은 곳을 본 것과 픽셀을 빼서, 오염 덩어리 중 달라진 것만 남긴다
+     (floor_dirt/ref_check.py, scripts/segnet_patrol.py --reference)
   4. 남은 '바닥 아님' = 오염 픽셀 → 지도 칸에 올려 누적 (칸의 픽셀 절반 이상이 오염이면 그 칸 hit)
      → 확률 누적·구역 묶기는 기존 DirtMap 그대로
 
@@ -74,7 +76,8 @@ class FrameResult(NamedTuple):
     usable: np.ndarray     # (h, w) 판단에 쓴 픽셀 (바닥 좌표 있음 & LiDAR 제외 아님)
     lidar_ex: np.ndarray   # (h, w) LiDAR 제외 픽셀
     notfloor: np.ndarray   # (h, w) segNet '바닥 아님' (전체)
-    dirt: np.ndarray       # (h, w) 오염 픽셀 = notfloor & usable (잡음 제거 후)
+    dirt: np.ndarray       # (h, w) 오염 픽셀 = notfloor & usable (잡음 제거 후, 기준 비교를 했으면 그 뒤)
+    ref: Optional[object] = None   # 기준 사진 비교 결과 (ref_check.RefCheck), 안 했으면 None
 
 
 def detect_frame(notfloor, pf, scan, cfg):
@@ -169,7 +172,11 @@ def cells_mask(cells, pose, H, grid, shape, offset=(0, 0)):
 
 def stage_image(img, fr, scan, H, text=""):
     # type: (np.ndarray, FrameResult, Optional[np.ndarray], np.ndarray, str) -> np.ndarray
-    """단계 확인용 4칸: 1 원본 | 2 LiDAR 제외(자홍) | 3 segNet 바닥 아님(빨강, 제외 영역은 어둡게) | 4 오염(노랑)."""
+    """단계 확인용 4칸: 1 원본 | 2 LiDAR 제외(자홍) | 3 segNet 바닥 아님(빨강, 제외 영역은 어둡게) | 4 오염(노랑).
+
+    기준 비교를 했으면 6칸 (위 1 2 3 / 아래 5 6 4):
+    5 기준 사진을 이 시점으로 옮긴 것 | 6 차이 (밝을수록 큼, 기준 안 보이는 곳 검정) | 4 오염: 남김 노랑, 뺌 파랑, 확인 불가 주황
+    """
     def tint(base, mask, color, a):
         out = base.copy()
         if mask.any():
@@ -194,13 +201,33 @@ def stage_image(img, fr, scan, H, text=""):
     p2 = label(p2, "2 LiDAR excluded (magenta)")
     p3 = tint(img, ~fr.usable, (20, 20, 20), 0.6)
     p3 = label(tint(p3, fr.notfloor & fr.usable, (0, 0, 230), 0.5), "3 segNet not-floor (red), excluded dark")
-    p4 = label(tint(img, fr.dirt, (0, 230, 255), 0.6), "4 dirt {} px".format(int(fr.dirt.sum())))
-    return np.vstack([np.hstack([p1, p2]), np.hstack([p3, p4])])
+    rc = fr.ref
+    if rc is None:
+        p4 = label(tint(img, fr.dirt, (0, 230, 255), 0.6), "4 dirt {} px".format(int(fr.dirt.sum())))
+        return np.vstack([np.hstack([p1, p2]), np.hstack([p3, p4])])
+    p4 = tint(img, rc.kept & ~rc.unverified, (0, 230, 255), 0.6)
+    p4 = tint(p4, rc.removed, (255, 120, 0), 0.6)
+    p4 = label(tint(p4, rc.unverified, (0, 140, 255), 0.6), "4 dirt kept {} / removed {} / unverified {}".format(
+        rc.blobs["kept"], rc.blobs["removed"], rc.blobs["unverified"]))
+    p5 = rc.ref_view.copy() if rc.ref_view is not None else np.zeros_like(img)
+    p5 = label(p5, "5 reference {} -> this view".format(rc.refs[0] if rc.refs else "none"))
+    seen = np.isfinite(rc.change)
+    heat = np.zeros(img.shape[:2], np.uint8)
+    heat[seen] = np.clip(rc.change[seen] * 4.0, 0, 255).astype(np.uint8)          # 차이 64 이상 = 최대
+    p6 = cv2.applyColorMap(heat, cv2.COLORMAP_INFERNO)
+    p6[~seen] = 0
+    if fr.dirt.any() or rc.removed.any():
+        edge = cv2.morphologyEx((rc.kept | rc.removed).astype(np.uint8), cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+        p6[edge > 0] = (255, 255, 255)                                               # 오염 덩어리 윤곽 = 흰색
+    p6 = label(p6, "6 difference from reference")
+    return np.vstack([np.hstack([p1, p2, p3]), np.hstack([p5, p6, p4])])
 
 
-def run_frames(frames, segnet, H, grid, params, maps=None, on_frame=None):
-    # type: (object, object, np.ndarray, GridMeta, dict, Optional[tuple], object) -> tuple
-    """프레임들을 처리해 (DirtMap, 경로). segnet: floor_mask(bgr) → 바닥 True. on_frame(frame, img, fr) 선택."""
+def run_frames(frames, segnet, H, grid, params, maps=None, on_frame=None, ref_checker=None):
+    # type: (object, object, np.ndarray, GridMeta, dict, Optional[tuple], object, object) -> tuple
+    """프레임들을 처리해 (DirtMap, 경로). segnet: floor_mask(bgr) → 바닥 True. on_frame(frame, img, fr) 선택.
+
+    ref_checker (ref_check.RefChecker): 주면 오염 덩어리 중 기준 사진과 달라진 것만 지도에 올린다."""
     from floor_dirt.projection import undistort
     cfg = dict(params["segnet_patrol"], lidar_radius=params["exclusion"]["lidar_radius"],
                lidar_shadow=params["exclusion"].get("lidar_shadow", 0.0),
@@ -213,6 +240,9 @@ def run_frames(frames, segnet, H, grid, params, maps=None, on_frame=None):
         if pf is None or pf.valid.shape != img.shape[:2]:
             pf = pixel_floor(H, img.shape, float(cfg["max_dist"]), params["roi"] if cfg.get("use_roi", True) else None)
         fr = detect_frame(~segnet.floor_mask(img), pf, f.scan, cfg)
+        if ref_checker is not None:
+            rc = ref_checker.check(img, fr, f.pose)
+            fr = fr._replace(dirt=rc.kept, ref=rc)
         accumulate(dm, fr, pf, f.pose, f.frame_id, int(cfg.get("stride", 2)))
         path.append(tuple(f.pose))
         if on_frame is not None:

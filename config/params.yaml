@@ -47,6 +47,20 @@ segnet_patrol:            # 단순 segNet 정찰 (scripts/segnet_patrol.py): 사
   open_px: 5              # [픽셀] 이보다 작은 '바닥 아님' 점 잡음 제거 (0 = 안 함)
   stride: 2               # 지도에 올릴 때 픽셀을 몇 칸마다 쓸지 (속도)
                           # LiDAR 제외는 exclusion.lidar_radius·lidar_shadow, 누적은 dirt_map 설정을 그대로 쓴다
+  reference_check:        # --reference <기준 녹화>를 주면: 오염 덩어리 중 기준 사진과 달라진 것만 남김 (floor_dirt/ref_check.py)
+    k: 3                  # 같은 곳을 본 기준 사진 몇 장과 비교 (픽셀마다 가장 비슷한 사진 값)
+    view_ahead: 0.32      # [m] '같은 곳' 판단 기준점 = 로봇 앞 이 거리 (ROI 가운데)
+    max_dist: 0.15        # [m] 기준점끼리 이 거리 안의 기준 사진만
+    max_yaw_deg: 20.0     # [°] 방향 차이 이 안의 기준 사진만
+    scale: 0.5            # 계산할 때 사진 크기 배율 (속도)
+    blur: 5               # [픽셀, 줄인 사진] 비교 전 흐림 (잡음·미세 무늬)
+    search_px: 6          # [픽셀, 줄인 사진] 기준 사진을 이만큼 옮겨 가며 가장 비슷한 값 (위치 오차 흡수, 0.5배 6 px ≈ 2~4 cm)
+    search_step: 2
+    diff_thr: 20.0        # 이보다 차이(Lab 거리)가 크면 '달라진 픽셀'
+    keep_frac: 0.3        # 덩어리 중 달라진 픽셀 비율이 이 이상이면 오염으로 남김
+    min_valid: 0.5        # 덩어리 중 기준 사진에 보이는 비율이 이 미만이면 '확인 불가'
+    unverified: keep      # 확인 불가 덩어리: keep(남김) | drop(뺌)
+    ref_max_dist: 0.8     # [m] 기준 사진에서 카메라 앞 이 거리 안 바닥만 비교에 씀
 
 compare:
   method: delta_e         # sad_gray(기준선, 밝기만) | delta_e(밝기+색) | chroma_diff(색만)
