@@ -117,9 +117,13 @@ def accumulate(dm, fr, pf, pose, frame_id=-1, stride=2):
     return int(hit.sum())
 
 
-def region_photo(frame_bgr, pose, H, region, grid, margin=0.05):
-    # type: (np.ndarray, tuple, np.ndarray, object, GridMeta, float) -> Optional[np.ndarray]
-    """구역 사각형(+여백)을 그 사진으로 되돌린 범위를 잘라낸다 (테두리 없이 원본 그대로). 사진 밖이면 None."""
+def region_photo(frame_bgr, pose, H, region, grid, margin=0.05, cells=None, alpha=0.4):
+    # type: (np.ndarray, tuple, np.ndarray, object, GridMeta, float, Optional[np.ndarray], float) -> Optional[np.ndarray]
+    """구역 사각형(+여백)을 그 사진으로 되돌린 범위를 잘라낸다. 사진 밖이면 None.
+
+    cells: 이 구역의 오염 의심 칸 (N, 2) = (row, col). 주면 그 칸들을 사진 위에 반투명 빨강 + 빨간 윤곽으로 칠한다
+    (지도에 칠해진 빨간 칸이 사진의 어디인지).
+    """
     r0, c0, r1, c1 = region.bbox_cells
     res = grid.resolution
     x0, x1 = grid.origin_x + c0 * res - margin, grid.origin_x + c1 * res + margin
@@ -132,7 +136,35 @@ def region_photo(frame_bgr, pose, H, region, grid, margin=0.05):
     u1, v1 = np.clip(np.ceil(uv.max(0)), 0, [w, h]).astype(int)
     if u1 - u0 < 4 or v1 - v0 < 4:
         return None
-    return frame_bgr[v0:v1, u0:u1].copy()
+    crop = frame_bgr[v0:v1, u0:u1].copy()
+    if cells is not None and len(cells):
+        mask = cells_mask(cells, pose, H, grid, crop.shape[:2], (u0, v0))
+        if mask.any():
+            red = np.array(COL_PRED, np.float32)
+            crop[mask] = (crop[mask] * (1 - alpha) + red * alpha).astype(np.uint8)
+            cnts, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(crop, cnts, -1, COL_PRED, 1, cv2.LINE_AA)
+    return crop
+
+
+COL_PRED = (28, 32, 224)    # 예측(오염 의심) 칸 = 웹 지도와 같은 빨강 (BGR)
+
+
+def cells_mask(cells, pose, H, grid, shape, offset=(0, 0)):
+    # type: (np.ndarray, tuple, np.ndarray, GridMeta, tuple, tuple) -> np.ndarray
+    """지도 칸들 (row, col)을 사진으로 되돌린 마스크 (shape 크기, offset = 잘라낸 사진의 왼쪽 위 (u, v))."""
+    rc = np.asarray(cells, np.float64).reshape(-1, 2)
+    res = grid.resolution
+    corners = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float64)           # 칸 모서리 (dc, dr)
+    xy = np.empty((len(rc), 4, 2))
+    xy[:, :, 0] = grid.origin_x + (rc[:, None, 1] + corners[None, :, 0]) * res
+    xy[:, :, 1] = grid.origin_y + (rc[:, None, 0] + corners[None, :, 1]) * res
+    uv = robot_to_pixel(H, map_to_robot(pose, xy.reshape(-1, 2))).reshape(-1, 4, 2) - np.asarray(offset, np.float64)
+    ok = np.isfinite(uv).all(axis=(1, 2))
+    mask = np.zeros(shape, np.uint8)
+    if ok.any():
+        cv2.fillPoly(mask, list(np.round(uv[ok]).astype(np.int32)), 1)
+    return mask.astype(bool)
 
 
 def stage_image(img, fr, scan, H, text=""):

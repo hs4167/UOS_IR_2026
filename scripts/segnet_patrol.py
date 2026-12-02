@@ -34,7 +34,7 @@ from floor_dirt.viz import lidar_background, render_dirt_map, save_png_atomic  #
 
 def export(out, dm, path, grid, ds, H, maps, map_yaml, run, extra):
     from floor_dirt.projection import undistort
-    regions, _ = dm.extract_regions()
+    regions, labels = dm.extract_regions()
     index = ds.index_of_frames()
     photos = {}
     for r in regions:
@@ -42,7 +42,7 @@ def export(out, dm, path, grid, ds, H, maps, map_yaml, run, extra):
             continue
         f = ds[index[r.best_frame]]
         img = undistort(f.image, maps) if maps is not None else f.image
-        crop = region_photo(img, f.pose, H, r, grid)
+        crop = region_photo(img, f.pose, H, r, grid, cells=np.argwhere(labels == r.id))   # 예측 칸 = 빨강
         if crop is not None:
             rel = os.path.join("regions", "region_{:02d}.jpg".format(r.id))
             os.makedirs(os.path.join(out, "regions"), exist_ok=True)
