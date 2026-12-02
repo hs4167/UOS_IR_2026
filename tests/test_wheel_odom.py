@@ -91,3 +91,15 @@ def test_resample_keeps_invalid_and_gaps():
     half, _, _ = resample_scan(np.full(60, 1.0, np.float32), 0.0, inc, 240)   # 앞쪽 90°만 있는 스캔
     assert np.isfinite(half[:60]).all() and np.isinf(half[80:]).all()
     assert np.isinf(resample_scan(np.zeros(0), 0.0, inc, 240)[0]).all()
+
+
+def test_calibrated_separation_matches_measured_rotation():
+    """실측 보정: 공식 간격 0.287로는 360° 회전이 약 376°로 계산됨 → config의 보정 간격으로는 360° 근처."""
+    from floor_dirt.config import load_params
+    robot = load_params()["robot"]
+    assert 0.29 <= robot["wheel_separation"] <= 0.31 and robot["wheel_radius"] == 0.033
+    wheel = 0.287 * math.radians(376.3) / 0.033 / 2          # 공식 간격 기준 376.3°에 해당하는 바퀴 각도
+    od = WheelOdometry(robot["wheel_radius"], robot["wheel_separation"])
+    od.update(0.0, 0.0, 0.0)
+    _drive(od, 200, -wheel / 200, wheel / 200)
+    assert abs(math.degrees(od.total_yaw) - 360.0) < 3.0

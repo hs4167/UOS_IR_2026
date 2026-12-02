@@ -82,9 +82,19 @@ def robot_nodes(context, usb_port, tb3_param_dir, use_imu, fix):
         remappings=[("odom", "odom_tb3"), ("/odom", "/odom_tb3")] if fix_on else [],
         output="screen"))
     if fix_on:
+        # 바퀴 치수는 config/params.yaml의 robot 값(실측 보정)을 우선, 없으면 공식 설정 파일 값
+        robot = {}
+        try:
+            with open(os.path.join(REPO, "config", "params.yaml"), encoding="utf-8") as f:
+                robot = (yaml.safe_load(f) or {}).get("robot") or {}
+        except OSError:
+            pass
+        radius = float(robot.get("wheel_radius", radius))
+        separation = float(robot.get("wheel_separation", separation))
         actions.append(ExecuteProcess(
             cmd=["python3", "-u", os.path.join(REPO, "ros_nodes", "robot_fix.py"),
-                 "--radius", str(radius), "--separation", str(separation)],
+                 "--radius", str(radius), "--separation", str(separation),
+                 "--scan-points", str(int(robot.get("scan_points", 240)))],
             output="screen"))
     return actions
 
