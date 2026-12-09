@@ -8,7 +8,7 @@ import numpy as np
 from floor_dirt.config import load_params
 from floor_dirt.dataset import Frame
 from floor_dirt.projection import GridMeta, map_to_robot
-from floor_dirt.segnet_patrol import detect_frame, pixel_floor, region_photo, run_frames, stage_image
+from floor_dirt.segnet_patrol import cells_mask, detect_frame, pixel_floor, region_photo, run_frames, stage_image
 from floor_dirt.synthetic import add_sensor_noise, classroom_scene, item_outline, noisy, render, wide_camera
 
 GRID = GridMeta(0.01, -0.5, 0.0, 400, 300)
@@ -94,3 +94,28 @@ def test_run_finds_dirt_on_map_with_pose_bias():
     f = frames[r.best_frame]
     crop = region_photo(f.image, f.pose, H, r, GRID)
     assert crop is not None and crop.size > 0
+    h, w = crop.shape[:2]                                   # cells 없으면 원본 일부 그대로
+    assert any((f.image[v:v + h, u:u + w] == crop).all() for v in range(f.image.shape[0] - h + 1)
+               for u in range(f.image.shape[1] - w + 1))
+    _, labels = dm.extract_regions()
+    cells = np.argwhere(labels == r.id)
+    red = region_photo(f.image, f.pose, H, r, GRID, cells=cells)
+    assert red.shape == crop.shape
+    changed = (red != crop).any(axis=2)
+    assert 0 < changed.mean() < 0.9                          # 예측 칸만 칠해짐 (여백은 그대로)
+    redness = lambda a: a[:, 2].astype(int) - a[:, :2].max(axis=1).astype(int)   # R − max(G, B)
+    assert (redness(red[changed]) > redness(crop[changed])).mean() > 0.9           # 빨강 쪽으로
+
+
+def test_cells_mask_lands_where_the_cell_is_seen():
+    """지도 칸 하나를 사진으로 되돌린 마스크 = 그 칸 중심이 비치는 픽셀을 덮는다."""
+    from floor_dirt.projection import cell_to_map
+    from floor_dirt.projection import robot_to_pixel
+    cam = wide_camera()
+    H = cam.floor_homography()
+    pose = (0.0, 0.0, 0.0)
+    rc = np.floor((np.array([0.30, 0.0]) - [GRID.origin_x, GRID.origin_y]) / GRID.resolution).astype(int)[::-1]
+    center = cell_to_map(GRID, [rc])[0]
+    u, v = np.round(robot_to_pixel(H, map_to_robot(pose, center[None]))[0]).astype(int)
+    m = cells_mask([rc], pose, H, GRID, (cam.height, cam.width))
+    assert m[v, u] and 0 < m.sum() < 2000

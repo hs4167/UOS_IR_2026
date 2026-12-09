@@ -82,12 +82,15 @@ if [[ $_ROBOT_SOURCED -eq 0 ]]; then
             _robot_fail "ld08_driver(LDS-02 드라이버)를 찾을 수 없습니다. README '로봇 주행 → LDS-02 드라이버 설치' 참고"
         fi
         _repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-        # 우리 로봇은 OpenCR IMU 방향 값이 멈춰 있어(리셋해도 동일) 회전을 바퀴 엔코더로 계산한다 (2026-11-27).
-        # IMU를 다시 쓰려면: TB3_USE_IMU=1 ./scripts/robot.sh
+        # 기본: robot_fix.py가 odom(바퀴 엔코더)과 고정 점 개수 스캔을 낸다 (2026-12-02).
+        #   turtlebot3_node 2.1.1의 odom은 실행마다 yaw가 멈출 수 있고, LDS-02 스캔은 점 개수가 달라 slam_toolbox가 버린다.
+        # 원래 동작으로 켜려면: TB3_FIX=0 ./scripts/robot.sh   (이때 TB3_USE_IMU=1이면 회전을 IMU로 계산)
+        _fix=true
+        [[ "${TB3_FIX:-1}" == "0" ]] && _fix=false
         _use_imu=false
         [[ "${TB3_USE_IMU:-0}" == "1" ]] && _use_imu=true
-        echo "[robot.sh] bringup 시작: LDS-02, use_imu=$_use_imu (종료: Ctrl+C)"
-        exec ros2 launch "$_repo/launch/robot_lds02.launch.py" use_imu:=$_use_imu
+        echo "[robot.sh] bringup 시작: LDS-02, fix=$_fix (종료: Ctrl+C)"
+        exec ros2 launch "$_repo/launch/robot_lds02.launch.py" use_imu:=$_use_imu fix:=$_fix
     fi
     echo "[robot.sh] bringup 시작: LDS-01 공식 launch (종료: Ctrl+C)"
     exec ros2 launch turtlebot3_bringup robot.launch.py

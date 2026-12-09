@@ -10,6 +10,12 @@ roi:                      # base_footprint 기준 근거리 관심 영역 (x 전
   y_min: -0.18
   y_max: 0.18
 
+robot:                    # bringup 보정 노드(ros_nodes/robot_fix.py)가 바퀴 엔코더로 odom을 계산할 때 쓰는 치수
+  wheel_radius: 0.033     # [m] 공식값
+  wheel_separation: 0.287 # [m] 공식값. 2026-12-02 회전 시험이 서로 달라(수동 3회 1.03~1.06배, 재시험 1.003배,
+                          # 12-01 bag 바퀴 760° vs LiDAR 728° = 1.044배) 보정하지 않음. LiDAR 실측과 비교해 정한 뒤 바꿀 것
+  scan_points: 240        # LiDAR 스캔을 이 점 개수로 고정 (LDS-02는 235~245로 변해 slam_toolbox가 버림)
+
 grid:
   resolution: 0.01        # 바닥 격자 해상도 (LiDAR 지도는 0.05)
   supersample: 4          # 칸 하나를 4x4 점으로 읽어 평균 (가는 이음새의 계단 현상 방지)
@@ -41,6 +47,20 @@ segnet_patrol:            # 단순 segNet 정찰 (scripts/segnet_patrol.py): 사
   open_px: 5              # [픽셀] 이보다 작은 '바닥 아님' 점 잡음 제거 (0 = 안 함)
   stride: 2               # 지도에 올릴 때 픽셀을 몇 칸마다 쓸지 (속도)
                           # LiDAR 제외는 exclusion.lidar_radius·lidar_shadow, 누적은 dirt_map 설정을 그대로 쓴다
+  reference_check:        # --reference <기준 녹화>를 주면: 오염 덩어리 중 기준 사진과 달라진 것만 남김 (floor_dirt/ref_check.py)
+    k: 3                  # 같은 곳을 본 기준 사진 몇 장과 비교 (픽셀마다 가장 비슷한 사진 값)
+    view_ahead: 0.32      # [m] '같은 곳' 판단 기준점 = 로봇 앞 이 거리 (ROI 가운데)
+    max_dist: 0.15        # [m] 기준점끼리 이 거리 안의 기준 사진만
+    max_yaw_deg: 20.0     # [°] 방향 차이 이 안의 기준 사진만
+    scale: 0.5            # 계산할 때 사진 크기 배율 (속도)
+    blur: 5               # [픽셀, 줄인 사진] 비교 전 흐림 (잡음·미세 무늬)
+    search_px: 6          # [픽셀, 줄인 사진] 기준 사진을 이만큼 옮겨 가며 가장 비슷한 값 (위치 오차 흡수, 0.5배 6 px ≈ 2~4 cm)
+    search_step: 2
+    diff_thr: 20.0        # 이보다 차이(Lab 거리)가 크면 '달라진 픽셀'
+    keep_frac: 0.3        # 덩어리 중 달라진 픽셀 비율이 이 이상이면 오염으로 남김
+    min_valid: 0.5        # 덩어리 중 기준 사진에 보이는 비율이 이 미만이면 '확인 불가'
+    unverified: keep      # 확인 불가 덩어리: keep(남김) | drop(뺌)
+    ref_max_dist: 0.8     # [m] 기준 사진에서 카메라 앞 이 거리 안 바닥만 비교에 씀
 
 compare:
   method: delta_e         # sad_gray(기준선, 밝기만) | delta_e(밝기+색) | chroma_diff(색만)
@@ -61,7 +81,9 @@ dirt_map:
 exclusion:                # [3] 비교에서 뺄 영역 (물체·로봇 몸체·바닥 아닌 곳)
   lidar_radius: 0.05      # LiDAR 점 주변 제외 반경 [m]
   lidar_shadow: 0.30      # LiDAR 점 뒤쪽(그림자)도 이 길이까지 제외 [m]. 카메라가 보는 물체 윗면이 투영되는 곳
-  lidar_origin: [-0.064, 0.0]   # base_footprint 기준 LiDAR 위치 (Waffle Pi base_scan). 실제 TF로 확인
+  lidar_origin: [0.0, 0.0]  # 바퀴 축 중심 기준 LiDAR 위치 [m] (x 앞, y 왼쪽). 우리 로봇은 축 중심 위 (2026-12-02 확인).
+                            # 공식 URDF 값은 [-0.064, 0]. robot.sh(robot_lds02.launch.py)가 이 값으로 TF(base_scan)를 낸다.
+                            # 바꾸면 지도·기준을 새로 만들어야 한다
   body_polygon_px: []     # 화면에 찍히는 로봇 몸체 다각형 (왜곡 보정된 이미지 픽셀, [[u, v], ...]). 장착 후 측정
   use_segnet: true        # segNet으로 바닥이 아닌 픽셀 제외 (젯슨 전용)
   segnet_model: fcn-resnet18-sun-640x512
@@ -82,6 +104,7 @@ revisit:                  # [4] 재방문 · 처리 여부 검증
 
 viz:
   update_interval_s: 2.0
+  mosaic_resolution: 0.005   # [m] 결과 웹의 바닥 사진 모자이크 해상도 (floor_dirt/mosaic.py). 결과 격자의 정수분의 1
 
 debug:
   output: none            # none | file | http (브라우저) | rtsp (젯슨 전용, VLC 필요)

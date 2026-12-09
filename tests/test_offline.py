@@ -89,15 +89,60 @@ def test_results_server(tmp_path):
     try:
         code, ctype, body = _get(base + "/")
         assert code == 200 and "text/html" in ctype and "청소 구역 탐지 결과".encode("utf-8") in body
+        assert "지도에 표시할 구역".encode("utf-8") in body and b"setInterval" not in body   # 자동 새로고침 없음
         assert json.loads(_get(base + "/api/runs")[2])[0]["name"] == "run_a"
         summ = json.loads(_get(base + "/api/run/run_a")[2])
-        assert summ["n_regions"] == 2 and summ["timing"]["total"] == 5.0 and summ["map_mtime"] is not None
+        assert summ["n_regions"] == 2 and summ["timing"]["total"] == 5.0
         code, ctype, body = _get(base + "/files/run_a/dirt_map.png")
         assert ctype == "image/png" and body[:4] == b"\x89PNG"
         for bad in ("/api/run/nope", "/files/../secret.txt", "/files/%2e%2e/secret.txt", "/files/run_a/none.png"):
             with pytest.raises(urllib.error.HTTPError) as e:
                 _get(base + bad)
             assert e.value.code == 404, bad
+    finally:
+        srv.close()
+
+
+def test_web_map_and_region_cells(tmp_path):
+    """흰 바탕 지도(벽만 회색)와 구역별 의심 칸: dirt_map.npz + run_info.yaml(지도 경로)로 그때그때 만든다."""
+    from floor_dirt.dirt_map import DirtMap, export_regions
+    from floor_dirt.projection import GridMeta
+    repo = tmp_path / "repo"
+    (repo / "maps").mkdir(parents=True)
+    occ = np.full((4, 6), 254, np.uint8)                       # LiDAR 지도 5 cm 칸, 6×4 = 30×20 cm
+    occ[0, :] = 0                                              # 그림 맨 위 줄 = +y 끝 = 벽
+    cv2.imwrite(str(repo / "maps" / "m.pgm"), occ)
+    (repo / "maps" / "m.yaml").write_text("image: m.pgm\nresolution: 0.05\norigin: [0.0, 0.0, 0.0]\n"
+                                          "negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n")
+    grid = GridMeta(0.01, 0.0, 0.0, 30, 20)
+    cfg = {"p_hit": 0.7, "p_miss": 0.4, "l_min": -2.0, "l_max": 3.5, "suspect_p": 0.7, "min_observations": 2,
+           "min_region_area": 0.0}
+    dm = DirtMap(grid, cfg)
+    hit = np.zeros((20, 30), bool)
+    hit[2:4, 2:5] = True                                       # 큰 구역 (6칸) → 1번
+    hit[10:12, 20:22] = True                                   # 작은 구역 (4칸) → 2번
+    for _ in range(3):
+        dm.update(0, 0, np.ones_like(hit), hit)
+    root = tmp_path / "results"
+    d = root / "run_b"
+    regions, _ = dm.extract_regions()
+    dm.save(str(d))
+    export_regions(str(d / "dirt_regions.json"), regions, grid, run="run_b")
+    (d / "run_info.yaml").write_text("map: maps/m.yaml\nparams:\n  dirt_map: {}\n".format(json.dumps(cfg)))
+    srv = ResultsServer(str(root), port=0, host="127.0.0.1", repo_root=str(repo)).start()
+    base = "http://127.0.0.1:{}".format(srv.port)
+    try:
+        c = json.loads(_get(base + "/api/cells/run_b")[2])
+        assert c["warning"] is None and c["grid"]["width"] == 30
+        assert sorted(map(tuple, c["cells"]["1"])) == [(r, cc) for r in (2, 3) for cc in (2, 3, 4)]
+        assert sorted(map(tuple, c["cells"]["2"])) == [(r, cc) for r in (10, 11) for cc in (20, 21)]
+        code, ctype, body = _get(base + "/map/run_b.png")
+        img = cv2.imdecode(np.frombuffer(body, np.uint8), cv2.IMREAD_GRAYSCALE)
+        assert ctype == "image/png" and img.shape == (20, 30)
+        assert (img[:5] == 150).all() and (img[5:] == 255).all()   # 벽 줄(위 5 cm)만 회색, 나머지 흰색. 빨강·범례 없음
+        with pytest.raises(urllib.error.HTTPError) as e:
+            _get(base + "/api/cells/run_none")
+        assert e.value.code == 404
     finally:
         srv.close()
 

@@ -28,12 +28,15 @@ def posegraph_exists(map_noext):
     return os.path.isfile(map_noext + ".posegraph") and os.path.isfile(map_noext + ".data")
 
 
-def localization_config(cfg, map_noext, start_pose=(0.0, 0.0, 0.0)):
-    # type: (dict, str, Sequence[float]) -> dict
-    """위치 추정 모드 설정: 저장된 지도(posegraph)를 불러와 start_pose (x, y, yaw[rad])에서 시작."""
+def localization_config(cfg, map_noext, start_pose=(0.0, 0.0, 0.0), use_sim_time=False):
+    # type: (dict, str, Sequence[float], bool) -> dict
+    """위치 추정 모드 설정: 저장된 지도(posegraph)를 불러와 start_pose (x, y, yaw[rad])에서 시작.
+
+    use_sim_time: bag 재생 시각(/clock)으로 계산할 때."""
     out = yaml.safe_load(yaml.safe_dump(cfg))       # 깊은 복사
     p = out[NODE]["ros__parameters"]
     p["mode"] = "localization"
+    p["use_sim_time"] = bool(use_sim_time)
     p["map_file_name"] = os.path.abspath(map_noext)
     p["map_start_pose"] = [float(v) for v in start_pose]
     p.pop("map_start_at_dock", None)
